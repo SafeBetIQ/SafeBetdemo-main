@@ -15,11 +15,6 @@ export const PILOT_SUPABASE_URL = 'https://umejmtnzxbmezraercdj.supabase.co';
 // the exact-match check below already excludes them).
 const FORBIDDEN_PROJECT_REFS = ['ilibvipqbkugqkppzdmh', 'uexdjngogzunjxkpxwll', 'druuskabkgyotslcgnys'];
 
-/** True when any Pilot indicator is set. */
-function pilotIndicated(): boolean {
-  return process.env.NEXT_PUBLIC_ENV === 'pilot' || process.env.NEXT_PUBLIC_SAFEBET_ENV === 'pilot';
-}
-
 /**
  * Validate the Supabase URL for the current environment and return it.
  * In Pilot it must be EXACTLY the authorised Pilot project URL; otherwise it throws (fail closed).

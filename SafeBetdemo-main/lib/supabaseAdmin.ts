@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { getSupabaseUrl } from './supabaseTarget';
+import { getSupabaseUrl } from './supabaseTarget.ts';
 
 /**
  * Server-side only Supabase client using the service role key.

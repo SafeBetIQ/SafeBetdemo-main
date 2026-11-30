@@ -1,140 +1,135 @@
-# M1B-P2B.2 — Governed Pilot IAM Isolation Execution Pack (PREPARED — DO NOT EXECUTE)
+# M1B-P2B.3 — Governed Pilot IAM Isolation Execution Pack (PREPARED — DO NOT EXECUTE)
 
-Reviewed, idempotent remediation for the cross-environment IAM findings in the M1B-P2B.1 assessment.
-**Nothing here runs automatically.** Every step is owner-operated under an MFA session. Never print
-credentials, session tokens, MFA codes, or secret values. No `GetSecretValue`. No secret creation until
-the shared-role rollback (§3B) is complete.
+Reviewed, idempotent remediation for the cross-environment IAM findings (M1B-P2B.1) plus the
+PR #149 review corrections (M1B-P2B.3). **Nothing here runs automatically.** Every mutating step is
+owner-operated under an MFA session, defaults to a **read-only plan**, and requires an explicit
+`-Apply` + typed confirmation. Never print credentials, session tokens, MFA codes, or secret values.
+No `GetSecretValue`. No secret creation until the shared-role rollback (`10-*`) is complete.
 
-Account `046276255259` · region `eu-west-1`. Policy JSONs live in `./policies/`.
+Account `046276255259` · region `eu-west-1`. **No AWS resource was created or modified to author
+this pack** — only read-only `iam get-policy*/get-role*/list-*`, `codebuild batch-get-projects`,
+`secretsmanager list-secrets` (metadata), `s3api head-bucket`, and `iam simulate-principal-policy`.
 
-## Identity model
-- **Provisioning** (EB/CodeBuild/ACM/Route53/S3/secrets) → MFA session into `SafeBetIQPilotProvisioner`
-  (trust requires `aws:MultiFactorAuthPresent=true`; MaxSession 3600).
-- **IAM administration** (create roles/instance-profiles, attach policies, edit the provisioner's own
-  managed policy) → the provisioner **must not** have this (no self-elevation). It requires a **separate
-  owner-operated MFA-authenticated administrator** (see §3A). Do **not** fall back to the long-lived
-  `safebetiq-backup-user` admin keys for routine provisioning.
+## What is CODE vs DOCUMENTATION
+- **Implemented automation** (`scripts/`, fail-closed PowerShell): `00-preflight.ps1`,
+  `10-rollback-shared-secret.ps1`, `20-create-pilot-ec2-identity.ps1`,
+  `30-provisioner-policy-update.ps1`, `40-create-bucket-and-repoint.ps1`,
+  `50-verify-and-evidence.ps1`, `stage2-ec2-env-scope.ps1`, `launch/start-governed-build.ps1`,
+  `rollback/rollback-pilot.ps1`, shared `lib/_guard.ps1`.
+- **Policy documents** (`policies/`): applied verbatim by the scripts via `file://`.
+- **Documentation**: this README, `MATRIX.md`, `rollback/EXCEPTIONAL-restore-shared-secret.md`.
+- **Resolved only at provisioning time** (clearly flagged, not “ready” today): the reviewed
+  application SHA (merged feat HEAD), the Pilot **environment id** (stage-2 S3 scoping), the dedicated
+  **IAM-admin** principal (to be created by the owner), and the created-role **S3 object version id**.
 
-### Establish the MFA provisioner session (owner shell; values typed only here)
+## Identity model (two separated duties — 3A)
+- **Provisioning** (EB / CodeBuild / ACM / Route53 / S3 / secrets) → MFA session into
+  `SafeBetIQPilotProvisioner` (trust requires `aws:MultiFactorAuthPresent=true`; MaxSession 3600).
+- **IAM administration** (create roles / instance-profiles, put/attach policies, create policy
+  versions) → a **separate, owner-operated, MFA-authenticated IAM administrator**
+  (`SafeBetIQPilotIamAdmin`, to be created by the owner). **Observed this review:** the provisioner
+  has **implicitDeny** on `iam:CreateRole/CreateInstanceProfile/PutRolePolicy/AttachRolePolicy/CreatePolicyVersion`
+  (no self-elevation). **Do not** fall back to the long-lived `safebetiq-backup-user` admin keys —
+  every script calls `Assert-Identity` / `Assert-NotBackupUser` and refuses it.
+
+### Establish an MFA session (owner shell; values typed only here)
 ```powershell
-$MFA = "arn:aws:iam::046276255259:mfa/<your-mfa-serial>"
-$c = aws sts assume-role --role-arn arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner `
-      --role-session-name pilot-p2b --serial-number $MFA --token-code <6-digit-TOTP> --duration-seconds 3600 | ConvertFrom-Json
+$MFA = "arn:aws:iam::046276255259:mfa/<serial>"
+$c = aws sts assume-role --role-arn arn:aws:iam::046276255259:role/<SafeBetIQPilotProvisioner|SafeBetIQPilotIamAdmin> `
+      --role-session-name p2b3 --serial-number $MFA --token-code <TOTP> --duration-seconds 3600 | ConvertFrom-Json
 $env:AWS_ACCESS_KEY_ID=$c.Credentials.AccessKeyId; $env:AWS_SECRET_ACCESS_KEY=$c.Credentials.SecretAccessKey; $env:AWS_SESSION_TOKEN=$c.Credentials.SessionToken
-aws sts get-caller-identity   # expect .../SafeBetIQPilotProvisioner/pilot-p2b
-# ... run the provisioner-scoped steps ... then always clear:
+aws sts get-caller-identity   # confirm the expected assumed-role
+# ...run the step... then always clear:
 # Remove-Item Env:AWS_ACCESS_KEY_ID,Env:AWS_SECRET_ACCESS_KEY,Env:AWS_SESSION_TOKEN
 ```
 
-## Phase 1 — READ-ONLY preflight (provisioner or read-only session)
-```powershell
-aws sts get-caller-identity
-# shared role still used by demo+prod:
-aws elasticbeanstalk describe-configuration-settings --application-name safebet-iq-app --environment-name safebet-iq-demo  --region eu-west-1 --query "ConfigurationSettings[0].OptionSettings[?OptionName=='IamInstanceProfile'].Value|[0]"
-aws elasticbeanstalk describe-configuration-settings --application-name safebet-iq-app --environment-name safebet-iq-prod  --region eu-west-1 --query "ConfigurationSettings[0].OptionSettings[?OptionName=='IamInstanceProfile'].Value|[0]"
-# pilot env + secret must NOT exist yet:
-aws elasticbeanstalk describe-environments --region eu-west-1 --environment-names safebet-iq-pilot --query "length(Environments[?Status!='Terminated'])"
-aws secretsmanager list-secrets --region eu-west-1 --filters Key=name,Values=safebet-iq/pilot/supabase-service-role-key --query "length(SecretList)"
-# shared role: confirm the Pilot-only inline policy we will remove, prod policy preserved:
-aws iam get-role-policy --role-name aws-elasticbeanstalk-ec2-role --policy-name SafeBetPilotSecretRead --query "PolicyDocument"
-aws iam get-role-policy --role-name aws-elasticbeanstalk-ec2-role --policy-name SafeBetSecretsManagerAccess --query "PolicyDocument.Statement[0].Resource"
-```
-**Abort unless:** pilot env = 0, pilot secret = 0, `SafeBetPilotSecretRead` matches `policies/pilot-ec2-secret-read.json`, and `SafeBetSecretsManagerAccess` still scopes `safebet/prod/database*`.
+## Ordered runbook (each script: run once with no flag = PLAN, then `-Apply`)
+0. `scripts/00-preflight.ps1` — read-only plan + fail-closed preconditions (pilot env/secret absent,
+   prod secret scope intact, provisioner has no IAM admin).
+1. `scripts/10-rollback-shared-secret.ps1` *(IAM admin)* — **remove** `SafeBetPilotSecretRead` from the
+   shared `aws-elasticbeanstalk-ec2-role`. **Observed:** that role + region context can currently
+   `GetSecretValue` the Pilot secret — this closes it. **2F:** this is **not** restored on rollback.
+2. `scripts/20-create-pilot-ec2-identity.ps1` *(IAM admin)* — create `safebet-iq-pilot-eb-ec2-role` +
+   `…-profile` using the **customer-managed** `policies/pilot-ec2-runtime.json` (least-privilege) +
+   `pilot-ec2-secret-read.json`. **`AWSElasticBeanstalkWebTier` is NOT attached** (it would re-grant
+   Bedrock / Marketplace / all-EB-buckets / all-EB-logs). `-WithBoundary` additionally attaches the
+   `pilot-ec2-boundary.json` permissions boundary (alternative control). **No** `AmazonS3FullAccess`,
+   **no** Prod/Demo/Guardian secret, **no** IAM admin.
+3. `scripts/30-provisioner-policy-update.ps1` *(IAM admin)* — new default version of the provisioner
+   policy from `policies/provisioner-policy-proposed.json` (prior version preserved): PassRole split
+   per-role with `iam:PassedToService`; **removed** shared-EC2 + Demo-CodeBuild PassRole; **added**
+   Pilot EC2 PassRole; CodeBuild scoped to the exact project ARN; `GetSecretValue` removed; still no
+   IAM admin.
+4. `scripts/40-create-bucket-and-repoint.ps1` *(provisioner)* — create the dedicated
+   `safebet-iq-pilot-build` bucket with **BucketOwnerEnforced**, default **SSE**, **versioning**, full
+   **public-access block**, and `policies/pilot-build-bucket-policy.json`; re-upload the governed
+   source from the reviewed SHA; re-point the CodeBuild project source+artifacts to it.
+5. **Owner, AWS Console only** — enter the Pilot secret (`safebet-iq/pilot/supabase-service-role-key`).
+   Never via CLI / shell / GitHub / CodeBuild / plain EB env. EB later references it via
+   `aws:elasticbeanstalk:application:environmentsecrets` → `SUPABASE_SERVICE_ROLE_KEY` = secret ARN,
+   read by `safebet-iq-pilot-eb-ec2-role`.
+6. `scripts/launch/start-governed-build.ps1 -ReviewedSha <sha> -ExpectedArchiveSha256 <sha256>`
+   *(provisioner)* — governed build (13 verifications; version-pinned; never overrides
+   `SAFEBET_APP_COMMIT`). See **CodeBuild authority** below.
+7. **After the EB environment exists:** `scripts/stage2-ec2-env-scope.ps1` *(IAM admin)* — narrow the
+   EC2 role S3 from `resources/environments/*` to `resources/environments/<env-id>/*`.
+8. `scripts/50-verify-and-evidence.ps1` — permission matrix + redacted evidence (identity-policy
+   rows; prints the real-call check for the bucket-policy rows).
 
-## 3A — Separate IAM administration from provisioning (IAM-admin bootstrap)
-The provisioner's `SafeBetIQPilotProvisionerPolicy` grants EB/CodeBuild/ACM/Route53/S3/secrets but **no**
-`iam:CreateRole / CreateInstanceProfile / PutRolePolicy / AttachRolePolicy / CreatePolicyVersion`. Confirm:
-```powershell
-aws iam simulate-principal-policy --policy-source-arn arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner `
-  --action-names iam:CreateRole iam:CreateInstanceProfile iam:PutRolePolicy iam:AttachRolePolicy iam:CreatePolicyVersion `
-  --query "EvaluationResults[].{a:EvalActionName,d:EvalDecision}"
-```
-Expect **implicitDeny** for all. The IAM changes below (§3B remove, §3C create role, §3D provisioner
-PassRole) are therefore performed by a **dedicated, owner-operated, MFA-authenticated IAM administrator
-principal** — NOT the provisioner and NOT routine backup-user use. Do **not** grant the provisioner IAM
-admin or self-update. Preserve existing policy versions for rollback (`--set-as-default` keeps the prior
-version retrievable; never delete prior versions during this pack).
+## Effective EB permissions (2A)
+Attaching `AWSElasticBeanstalkWebTier` (v9) and adding scoped inline Allows does **not** restrict the
+managed policy's broad grants. This pack instead gives the Pilot instance role a **customer-managed
+least-privilege** policy (`pilot-ec2-runtime.json`) encoding only: EB enhanced-health reporting
+(scoped to the Pilot env ARN), CloudWatch Logs (scoped to `/aws/elasticbeanstalk/safebet-iq-pilot/*`),
+EB-platform S3 on the single `elasticbeanstalk-eu-west-1-046276255259` bucket under
+`resources/environments/*`, and read-only Pilot build artefact — **no** Bedrock, Marketplace, X-Ray,
+all-EB-buckets, or all-EB-logs. The broad `resources/environments/*` is **two-stage**:
+`pilot-ec2-runtime-stage2.template.json` + `stage2-ec2-env-scope.ps1` narrow it to the exact
+environment id after provisioning. An equivalent **permissions boundary** (`pilot-ec2-boundary.json`)
+is provided as an alternative/defence-in-depth.
 
-## 3B — Roll back the shared-role Pilot permission (IAM admin)
-**Reconfirm immediately before** (must all hold): pilot secret absent, pilot EB env absent, no workload
-depends on `SafeBetPilotSecretRead`, and its body equals `policies/pilot-ec2-secret-read.json`.
-```powershell
-# capture BEFORE evidence (redacted — policy doc only, no secrets):
-aws iam get-role-policy --role-name aws-elasticbeanstalk-ec2-role --policy-name SafeBetPilotSecretRead > evidence/before-SafeBetPilotSecretRead.json
-# remove ONLY the Pilot-only inline policy:
-aws iam delete-role-policy --role-name aws-elasticbeanstalk-ec2-role --policy-name SafeBetPilotSecretRead
-# verify removed + prod policy + managed policies untouched:
-aws iam list-role-policies --role-name aws-elasticbeanstalk-ec2-role
-aws iam get-role-policy --role-name aws-elasticbeanstalk-ec2-role --policy-name SafeBetSecretsManagerAccess --query "PolicyDocument.Statement[0].Resource"
-```
-**Rollback of 3B** (if ever needed): `aws iam put-role-policy --role-name aws-elasticbeanstalk-ec2-role --policy-name SafeBetPilotSecretRead --policy-document file://policies/pilot-ec2-secret-read.json`.
+## Dedicated bucket policy (2B)
+`policies/pilot-build-bucket-policy.json` — because the shared role has `AmazonS3FullAccess`, bucket
+creation/versioning alone do not isolate it. The policy **explicitly denies** the shared Prod/Demo EC2
+role, denies insecure transport, denies object/version deletion + versioning-suspend + policy/PAB/
+encryption changes (except a governed IAM-admin/provisioner recovery path), restricts source writes to
+the provisioner/CodeBuild under `pilot/source/*`, grants CodeBuild build-output R/W under
+`pilot/build/*`, grants the Pilot EC2 role read-only artefact access, and uses `aws:PrincipalArn`
+conditions valid for assumed-role sessions. Paired with BucketOwnerEnforced + SSE + versioning + PAB
+set by `40-*`.
 
-## 3C — Create the dedicated Pilot EC2 role + instance profile (IAM admin)
-```powershell
-aws iam create-role --role-name safebet-iq-pilot-eb-ec2-role --assume-role-policy-document file://policies/pilot-ec2-trust.json --tags Key=project,Value=safebet-iq-pilot
-aws iam attach-role-policy --role-name safebet-iq-pilot-eb-ec2-role --policy-arn arn:aws:iam::aws:policy/AWSElasticBeanstalkWebTier
-aws iam put-role-policy --role-name safebet-iq-pilot-eb-ec2-role --policy-name PilotSecretRead      --policy-document file://policies/pilot-ec2-secret-read.json
-aws iam put-role-policy --role-name safebet-iq-pilot-eb-ec2-role --policy-name PilotArtifactsAndLogs --policy-document file://policies/pilot-ec2-artifacts-logs.json
-aws iam create-instance-profile --instance-profile-name safebet-iq-pilot-eb-ec2-profile
-aws iam add-role-to-instance-profile --instance-profile-name safebet-iq-pilot-eb-ec2-profile --role-name safebet-iq-pilot-eb-ec2-role
-```
-Least-privilege: **no** `AmazonS3FullAccess`, **no** Prod/Demo/Guardian secret, **no** IAM admin. Idempotent
-(each create is skipped/409 if it already exists — treat `EntityAlreadyExists` as success after verifying the body matches).
+## CodeBuild authority (2C) — and the honest bypass surface
+`launch/start-governed-build.ps1` verifies account, region, caller == provisioner, reviewed SHA,
+exact project, exact source bucket+key, exact **S3 object version id** (version-specific read), actual
+archive **SHA-256**, archive **contents vs the reviewed source tree** (`git archive <sha>:SafeBetdemo-main`
+— not `version.json`/user metadata), approved buildspec (exact-URL + commit-equality guards present),
+correct service role, exact Pilot Supabase URL, **no secret build variables**, and no unapproved
+overrides; the normal invocation **never overrides `SAFEBET_APP_COMMIT`**.
+**Bypass surface (documented, not hidden):** any principal with `codebuild:StartBuild` /
+`codebuild:UpdateProject` on the project can skip this script. **Observed:** the provisioner
+(region context) is **allowed** both; the Pilot CodeBuild service role is **denied** both. The
+enforceable restriction is identity-based — the proposed provisioner policy scopes CodeBuild to the
+**exact project ARN** and no other non-admin principal holds those actions — plus the in-build
+buildspec guards, versioned source pinning, and a post-build `version.json.gitCommit == <sha>` check.
+A local PowerShell script alone is **not** claimed to be a security boundary.
 
-## 3D — Provisioner PassRole for the new role (IAM admin)
-Append `safebet-iq-pilot-eb-ec2-role` to the provisioner's `PassOnlyApprovedRoles` (see
-`policies/provisioner-passrole-add-pilot-ec2.json`) via a **new** policy version, keeping the prior version:
-```powershell
-# fetch current default version document, add the one ARN to PassOnlyApprovedRoles.Resource, save as updated.json, then:
-aws iam create-policy-version --policy-arn arn:aws:iam::046276255259:policy/SafeBetIQPilotProvisionerPolicy --policy-document file://updated.json --set-as-default
-```
-Rollback: `aws iam set-default-policy-version --policy-arn <...> --version-id <prior>`.
+## Provisioner policy delta (2D)
+Full proposed document in `policies/provisioner-policy-proposed.json` (not a fragment). Applied as a
+new version with the prior preserved. See the file header for the complete change list.
 
-## 3E — Dedicated Pilot artifact bucket + CodeBuild re-point (provisioner)
-The provisioner S3 scope (`safebet-iq-pilot-*`) and the CodeBuild role expect a **dedicated** bucket, not the
-shared `safebet-iq-deployments-eu`. Create and re-point:
-```powershell
-aws s3api create-bucket --bucket safebet-iq-pilot-build --region eu-west-1 --create-bucket-configuration LocationConstraint=eu-west-1
-aws s3api put-public-access-block --bucket safebet-iq-pilot-build --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-aws s3api put-bucket-versioning --bucket safebet-iq-pilot-build --versioning-configuration Status=Enabled
-aws s3api put-bucket-encryption --bucket safebet-iq-pilot-build --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
-# re-upload the governed source (from the reviewed SHA, produced by git archive of SafeBetdemo-main/):
-aws s3api put-object --bucket safebet-iq-pilot-build --key pilot/source/<REVIEWED_SHA>.zip --body <REVIEWED_SHA>.zip --content-type application/zip
-# re-point the project source+artifacts to the dedicated bucket:
-aws codebuild update-project --name safebet-iq-pilot-node20-build --region eu-west-1 `
-  --source "type=S3,location=safebet-iq-pilot-build/pilot/source/<REVIEWED_SHA>.zip,buildspec=deploy/buildspec-pilot.yml" `
-  --artifacts "type=S3,location=safebet-iq-pilot-build,path=pilot/build,name=safebet-iq-pilot.zip,packaging=ZIP"
-```
-`<REVIEWED_SHA>` = the commit this PR produces on `feat/iq-pilot-m1a-baseline` once merged (the new application
-authority). Set the project-level `SAFEBET_APP_COMMIT` to that same SHA.
+## Permission matrix + limitations (2E)
+`MATRIX.md` — expected allow/deny for all five principals, the observed simulation evidence from this
+review, and the explicit limitations (`simulate-principal-policy` does not evaluate bucket policies /
+SCPs; region conditions need context; two principals do not exist yet).
 
-## CodeBuild override controls (defence in depth)
-IAM cannot condition `StartBuild` on override **values**. Mitigations: restrict `codebuild:StartBuild`/`UpdateProject`
-on this project to the provisioner only; the buildspec `SAFEBET_GIT_COMMIT==SAFEBET_APP_COMMIT` + exact-URL guards;
-**versioned** `safebet-iq-pilot-build`; and a post-build check that `version.json.gitCommit` equals the authorised SHA.
+## Rollback (2F)
+`scripts/rollback/rollback-pilot.ps1` rolls back only Pilot-created resources in reverse. **It never
+restores Pilot secret access to the shared role** — a failed Pilot deployment leaves the shared role
+**without** Pilot secret access and Production/Demo functioning (its prod policy and managed policies
+are untouched). Any exceptional restoration is a separate explicit owner decision —
+`rollback/EXCEPTIONAL-restore-shared-secret.md`.
 
-## Post-apply verification
-```powershell
-aws iam list-role-policies --role-name aws-elasticbeanstalk-ec2-role                    # SafeBetPilotSecretRead gone; prod preserved
-aws iam get-instance-profile --instance-profile-name safebet-iq-pilot-eb-ec2-profile --query "InstanceProfile.Roles[].RoleName"
-aws iam list-role-policies --role-name safebet-iq-pilot-eb-ec2-role
-aws iam simulate-principal-policy --policy-source-arn arn:aws:iam::046276255259:role/safebet-iq-pilot-eb-ec2-role --action-names secretsmanager:GetSecretValue --resource-arns arn:aws:secretsmanager:eu-west-1:046276255259:secret:safebet/prod/database-ABCDEF --query "EvaluationResults[].EvalDecision"  # expect implicitDeny (no prod secret)
-aws s3api get-bucket-versioning --bucket safebet-iq-pilot-build
-```
-Generate **redacted** evidence (policy docs + decisions only; no secret values, no tokens) under `./evidence/`.
-
-## Secret entry (owner, AWS Console — ONLY AFTER 3B+3C complete)
-Secrets Manager → Store a new secret → Other/Plaintext = the Pilot service-role key (Console only) → key
-`aws/secretsmanager` (default) → name `safebet-iq/pilot/supabase-service-role-key`. Never via CLI/shell/GitHub/
-CodeBuild/plain EB env. EB later references it via `aws:elasticbeanstalk:application:environmentsecrets`
-→ `SUPABASE_SERVICE_ROLE_KEY` = the secret ARN, read by `safebet-iq-pilot-eb-ec2-role`.
-
-## Rollback (whole pack)
-3B: re-`put-role-policy` the Pilot policy. 3C: `remove-role-from-instance-profile`/`delete-instance-profile`/
-`delete-role-policy`/`detach-role-policy`/`delete-role`. 3D: `set-default-policy-version` to the prior version.
-3E: `delete-bucket` (empty) + `update-project` back to prior source. No Demo/Prod resource is modified at any step.
-
-## Blockers cleared when complete
-Dedicated least-privilege Pilot EC2 role (no cross-env secret), shared role restored to pre-P2B state,
-provisioner PassRole updated, dedicated versioned Pilot bucket + CodeBuild re-pointed, exact-URL guards in
-code+build (this PR). Only then: populate the secret, then the governed build + EB env + DNS ALIAS.
+## Completion gate
+Only when 0–4 are applied, the secret is entered (Console), the governed build + EB env succeed, and
+`50-verify-and-evidence.ps1` passes (plus the bucket-policy real-call check) is Pilot isolated. DNS
+ALIAS and any deployment remain separately owner-authorised.

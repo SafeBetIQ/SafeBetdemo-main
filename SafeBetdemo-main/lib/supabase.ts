@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
-import { readTokenFromStore } from './demoSimHealthClient';
-import { getSupabaseUrl } from './supabaseTarget';
+import { readTokenFromStore } from './demoSimHealthClient.ts';
+import { getSupabaseUrl } from './supabaseTarget.ts';
 
 // Fail closed in Pilot unless this is EXACTLY the authorised Pilot project URL (M1B-P2B.2).
 const supabaseUrl = getSupabaseUrl();
