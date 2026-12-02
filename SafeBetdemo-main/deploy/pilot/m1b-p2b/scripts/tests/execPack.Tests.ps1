@@ -1,0 +1,135 @@
+<#
+M1B-P2B.4 -- Deterministic mocked unit tests for the Pilot execution-pack guards and verification
+logic. NO live AWS calls, NO mutations: AWS is replaced by a mock $script:AwsInvoker that returns
+canned @{Out;Code} responses. Run with Windows PowerShell or pwsh:
+    powershell -ExecutionPolicy Bypass -File execPack.Tests.ps1
+Exit code 0 = all passed; non-zero = failures. (node --test cannot run .ps1, so these are run
+directly, not via `npm test`; app regression stays in tests/*.mjs.)
+#>
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/../lib/_guard.ps1"
+. "$PSScriptRoot/../lib/_verify.ps1"
+
+$script:pass = 0; $script:fail = 0
+function Mock([scriptblock]$sb) { $script:AwsInvoker = $sb }
+function Ok($name)   { $script:pass++; Write-Host "  ok   $name" }
+function Bad($name,$why) { $script:fail++; Write-Host "  FAIL $name -- $why" }
+function ShouldThrow($name,[scriptblock]$sb) {
+  try { & $sb; Bad $name "expected throw, none" } catch { if ("$($_.Exception.Message)" -match 'FAIL-CLOSED|HOLD') { Ok $name } else { Bad $name "threw non-guard: $($_.Exception.Message)" } }
+}
+function ShouldNotThrow($name,[scriptblock]$sb) { try { & $sb; Ok $name } catch { Bad $name "unexpected throw: $($_.Exception.Message)" } }
+function ShouldBe($name,$actual,$expected) { if ($actual -eq $expected) { Ok $name } else { Bad $name "got '$actual' expected '$expected'" } }
+
+function IdentityMock([string]$arn,[string]$account='046276255259') {
+  Mock { param($a) @{ Out = (@{ Account = $account; Arn = $arn } | ConvertTo-Json); Code = 0 } }.GetNewClosure()
+}
+
+Write-Host "== execPack mocked tests =="
+
+# 1. Wrong AWS account
+IdentityMock 'arn:aws:sts::046276255259:assumed-role/SafeBetIQPilotProvisioner/s' '999999999999'
+ShouldThrow '1 wrong AWS account' { Get-CallerArn }
+
+# 2. Wrong caller identity (role name mismatch)
+IdentityMock 'arn:aws:sts::046276255259:assumed-role/SomeOtherRole/s'
+ShouldThrow '2 wrong caller identity' { Assert-Identity provisioner }
+
+# 3. Missing MFA-governed role session (bare IAM user, not assumed-role)
+IdentityMock 'arn:aws:iam::046276255259:user/safebetiq-backup-user'
+ShouldThrow '3 missing MFA role session (backup-user)' { Assert-Identity iam-admin }
+# and a plain user that is not an assumed-role session
+IdentityMock 'arn:aws:iam::046276255259:user/someone'
+ShouldThrow '3b non-assumed-role identity' { Assert-Identity provisioner }
+# correct provisioner session passes
+IdentityMock 'arn:aws:sts::046276255259:assumed-role/SafeBetIQPilotProvisioner/sess'
+ShouldNotThrow '3c correct provisioner session' { Assert-Identity provisioner }
+
+# helper: a valid reviewed SHA + a baseline good project object
+$GOOD_SHA = '1111111111111111111111111111111111111111'
+function GoodProject([string]$appCommit) {
+  [pscustomobject]@{
+    name='safebet-iq-pilot-node20-build'
+    serviceRole='arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role'
+    source=[pscustomobject]@{ type='S3'; buildspec='deploy/buildspec-pilot.yml'; location="safebet-iq-pilot-build/pilot/source/$GOOD_SHA.zip" }
+    artifacts=[pscustomobject]@{ type='S3'; location='safebet-iq-pilot-build' }
+    environment=[pscustomobject]@{ image='aws/codebuild/standard:7.0'; computeType='BUILD_GENERAL1_SMALL'; environmentVariables=@([pscustomobject]@{ name='SAFEBET_APP_COMMIT'; value=$appCommit; type='PLAINTEXT' }) }
+  }
+}
+
+# 4. Stale application authority (project SAFEBET_APP_COMMIT != ReviewedSha)
+ShouldThrow '4 stale application authority' { Assert-PilotProjectConfig (GoodProject '2222222222222222222222222222222222222222') $GOOD_SHA }
+ShouldNotThrow '4b matching app commit passes' { Assert-PilotProjectConfig (GoodProject $GOOD_SHA) $GOOD_SHA }
+
+# 5. Wrong S3 version
+ShouldThrow '5 wrong S3 version' { Assert-SourceVersion 'ver-APPROVED' 'ver-OTHER' }
+ShouldThrow '5b empty approved version' { Assert-SourceVersion '' 'ver' }
+ShouldNotThrow '5c correct version' { Assert-SourceVersion 'ver-APPROVED' 'ver-APPROVED' }
+
+# 6. Archive hash mismatch
+$H='a'*64
+ShouldThrow '6 archive hash mismatch' { Assert-Sha256 'archive' ('b'*64) $H }
+ShouldNotThrow '6b archive hash match' { Assert-Sha256 'archive' $H $H }
+
+# 7. Wrong Supabase URL (override)
+$baseOv = @{ SAFEBET_GIT_COMMIT=$GOOD_SHA; NEXT_PUBLIC_SUPABASE_URL='https://umejmtnzxbmezraercdj.supabase.co'; NEXT_PUBLIC_SUPABASE_ANON_KEY='pub'; SAFEBET_EB_VERSION='v1' }
+$badUrl = @{} + $baseOv; $badUrl['NEXT_PUBLIC_SUPABASE_URL']='https://uexdjngogzunjxkpxwll.supabase.co'
+ShouldThrow '7 wrong Supabase URL override' { Assert-StartBuildOverrides $badUrl }
+
+# 8. Missing mandatory build inputs
+$missing = @{ SAFEBET_GIT_COMMIT=$GOOD_SHA; NEXT_PUBLIC_SUPABASE_URL='https://umejmtnzxbmezraercdj.supabase.co' }
+ShouldThrow '8 missing mandatory build inputs' { Assert-StartBuildOverrides $missing }
+ShouldNotThrow '8b full approved overrides pass' { Assert-StartBuildOverrides $baseOv }
+
+# 9. Unapproved build variable + forbidden secret var
+$extra = @{} + $baseOv; $extra['SOMETHING_ELSE']='x'
+ShouldThrow '9 unapproved build variable' { Assert-StartBuildOverrides $extra }
+$secretOv = @{} + $baseOv; $secretOv['SUPABASE_SERVICE_ROLE_KEY']='x'
+ShouldThrow '9b forbidden secret override' { Assert-StartBuildOverrides $secretOv }
+$projSecret = GoodProject $GOOD_SHA
+$projSecret.environment.environmentVariables += [pscustomobject]@{ name='DATABASE_URL'; value='x'; type='PLAINTEXT' }
+ShouldThrow '9c forbidden plaintext secret in project' { Assert-PilotProjectConfig $projSecret $GOOD_SHA }
+# never override SAFEBET_APP_COMMIT
+$ovApp = @{} + $baseOv; $ovApp['SAFEBET_APP_COMMIT']=$GOOD_SHA
+ShouldThrow '9d SAFEBET_APP_COMMIT override rejected' { Assert-StartBuildOverrides $ovApp }
+
+# 10. Unexpected existing IAM role
+$roleBadTag = @{ Tags=@(); attachedManaged=@(); inline=@('PilotRuntime') }
+ShouldThrow '10 existing role missing ownership tag' { Assert-ExistingRoleMatches $roleBadTag @('PilotRuntime') @('AmazonS3FullAccess') }
+$roleExtra = @{ Tags=@([pscustomobject]@{Key='project';Value='safebet-iq-pilot'}); attachedManaged=@(); inline=@('PilotRuntime','Unexpected') }
+ShouldThrow '10b existing role unexpected inline' { Assert-ExistingRoleMatches $roleExtra @('PilotRuntime') @('AmazonS3FullAccess') }
+$roleBadMgd = @{ Tags=@([pscustomobject]@{Key='project';Value='safebet-iq-pilot'}); attachedManaged=@('AmazonS3FullAccess'); inline=@('PilotRuntime') }
+ShouldThrow '10c existing role forbidden managed' { Assert-ExistingRoleMatches $roleBadMgd @('PilotRuntime') @('AmazonS3FullAccess') }
+$roleOk = @{ Tags=@([pscustomobject]@{Key='project';Value='safebet-iq-pilot'}); attachedManaged=@(); inline=@('PilotRuntime') }
+ShouldNotThrow '10d matching existing role passes' { Assert-ExistingRoleMatches $roleOk @('PilotRuntime') @('AmazonS3FullAccess') }
+
+# 11. AccessDenied vs resource-not-found
+Mock { param($a) @{ Out='An error occurred (AccessDenied) when calling ...'; Code=254 } }
+ShouldBe '11 AccessDenied classified denied' (Get-AwsEntityState @('iam','get-role','--role-name','x')) 'denied'
+Mock { param($a) @{ Out='An error occurred (NoSuchEntity) ...'; Code=254 } }
+ShouldBe '11b NoSuchEntity classified absent' (Get-AwsEntityState @('iam','get-role','--role-name','x')) 'absent'
+Mock { param($a) @{ Out=''; Code=0 } }
+ShouldBe '11c exit0 classified present' (Get-AwsEntityState @('iam','get-role','--role-name','x')) 'present'
+
+# 12. IAM five-version limit
+ShouldThrow '12 five-version limit = HOLD' { Assert-PolicyVersionCapacity 5 }
+ShouldNotThrow '12b four versions ok' { [void](Assert-PolicyVersionCapacity 4) }
+
+# 13. Incorrect permission-simulation result + missing != success
+ShouldBe '13 allow vs allowed = pass'       (Test-MatrixDecision allow 'allowed')      $true
+ShouldBe '13b allow vs implicitDeny = fail'  (Test-MatrixDecision allow 'implicitDeny') $false
+ShouldBe '13c deny vs allowed = fail'        (Test-MatrixDecision deny 'allowed')       $false
+ShouldBe '13d deny vs explicitDeny = pass'   (Test-MatrixDecision deny 'explicitDeny')  $true
+ShouldBe '13e missing result != success (allow)' (Test-MatrixDecision allow '')         $false
+ShouldBe '13f missing result != success (deny)'  (Test-MatrixDecision deny $null)       $false
+
+# 14. Rollback missing / incomplete prior configuration
+ShouldThrow '14 rollback null captured config' { Assert-CapturedProjectConfig $null }
+$incomplete = [pscustomobject]@{ name='p'; source=@{} }  # missing artifacts/environment
+ShouldThrow '14b rollback incomplete captured config' { Assert-CapturedProjectConfig $incomplete }
+$complete = [pscustomobject]@{ name='p'; source=@{x=1}; artifacts=@{x=1}; environment=@{x=1} }
+ShouldNotThrow '14c rollback complete captured config' { Assert-CapturedProjectConfig $complete }
+
+Write-Host "`n== results: pass=$($script:pass) fail=$($script:fail) =="
+if ($script:fail -gt 0) { exit 1 }
+exit 0

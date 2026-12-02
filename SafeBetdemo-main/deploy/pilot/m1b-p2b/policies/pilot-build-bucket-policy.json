@@ -11,11 +11,7 @@
         "arn:aws:s3:::safebet-iq-pilot-build",
         "arn:aws:s3:::safebet-iq-pilot-build/*"
       ],
-      "Condition": {
-        "Bool": {
-          "aws:SecureTransport": "false"
-        }
-      }
+      "Condition": { "Bool": { "aws:SecureTransport": "false" } }
     },
     {
       "Sid": "DenySharedProdDemoEc2Role",
@@ -33,6 +29,49 @@
       }
     },
     {
+      "Sid": "RestrictSourceObjectWritesToApprovedDeployers",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["s3:PutObject"],
+      "Resource": "arn:aws:s3:::safebet-iq-pilot-build/pilot/source/*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner",
+            "arn:aws:iam::046276255259:role/SafeBetIQPilotIamAdmin"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "RestrictBuildArtifactWritesToBuildPrincipal",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["s3:PutObject"],
+      "Resource": "arn:aws:s3:::safebet-iq-pilot-build/pilot/build/*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role",
+            "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner",
+            "arn:aws:iam::046276255259:role/SafeBetIQPilotIamAdmin"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DenyWritesOutsideApprovedPrefixes",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["s3:PutObject"],
+      "Resource": "arn:aws:s3:::safebet-iq-pilot-build/*",
+      "Condition": {
+        "StringNotLike": {
+          "s3:prefix": ["pilot/source/*", "pilot/build/*"]
+        }
+      }
+    },
+    {
       "Sid": "DenyObjectAndVersionDeletionExceptGovernedRecovery",
       "Effect": "Deny",
       "Principal": "*",
@@ -44,7 +83,8 @@
         "s3:DeleteBucketPolicy",
         "s3:PutBucketPolicy",
         "s3:PutEncryptionConfiguration",
-        "s3:PutBucketPublicAccessBlock"
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketOwnershipControls"
       ],
       "Resource": [
         "arn:aws:s3:::safebet-iq-pilot-build",
@@ -60,53 +100,20 @@
       }
     },
     {
-      "Sid": "DenyObjectAclAndOwnershipOverrides",
-      "Effect": "Deny",
-      "Principal": "*",
-      "Action": [
-        "s3:PutObject"
-      ],
-      "Resource": "arn:aws:s3:::safebet-iq-pilot-build/*",
-      "Condition": {
-        "StringNotEqualsIfExists": {
-          "s3:x-amz-acl": "bucket-owner-full-control"
-        },
-        "Null": {
-          "s3:x-amz-acl": "false"
-        }
-      }
-    },
-    {
       "Sid": "AllowPilotProvisionerManageSource",
       "Effect": "Allow",
-      "Principal": {
-        "AWS": "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner"
-      },
-      "Action": [
-        "s3:PutObject",
-        "s3:GetObject",
-        "s3:GetObjectVersion",
-        "s3:ListBucket",
-        "s3:GetBucketLocation",
-        "s3:GetBucketVersioning"
-      ],
+      "Principal": { "AWS": "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner" },
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketVersioning"],
       "Resource": [
         "arn:aws:s3:::safebet-iq-pilot-build",
         "arn:aws:s3:::safebet-iq-pilot-build/pilot/source/*"
       ]
     },
     {
-      "Sid": "AllowPilotCodeBuildReadSourceWriteBuild",
+      "Sid": "AllowPilotCodeBuildReadSourceVersions",
       "Effect": "Allow",
-      "Principal": {
-        "AWS": "arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role"
-      },
-      "Action": [
-        "s3:GetObject",
-        "s3:GetObjectVersion",
-        "s3:ListBucket",
-        "s3:GetBucketLocation"
-      ],
+      "Principal": { "AWS": "arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role" },
+      "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "s3:GetBucketLocation"],
       "Resource": [
         "arn:aws:s3:::safebet-iq-pilot-build",
         "arn:aws:s3:::safebet-iq-pilot-build/pilot/source/*"
@@ -115,28 +122,15 @@
     {
       "Sid": "AllowPilotCodeBuildWriteBuildOutput",
       "Effect": "Allow",
-      "Principal": {
-        "AWS": "arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role"
-      },
-      "Action": [
-        "s3:PutObject",
-        "s3:GetObject",
-        "s3:GetObjectVersion"
-      ],
+      "Principal": { "AWS": "arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role" },
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"],
       "Resource": "arn:aws:s3:::safebet-iq-pilot-build/pilot/build/*"
     },
     {
-      "Sid": "AllowPilotEc2ArtifactReadOnly",
+      "Sid": "AllowPilotEc2ArtifactReadOnlyVersions",
       "Effect": "Allow",
-      "Principal": {
-        "AWS": "arn:aws:iam::046276255259:role/safebet-iq-pilot-eb-ec2-role"
-      },
-      "Action": [
-        "s3:GetObject",
-        "s3:GetObjectVersion",
-        "s3:ListBucket",
-        "s3:GetBucketLocation"
-      ],
+      "Principal": { "AWS": "arn:aws:iam::046276255259:role/safebet-iq-pilot-eb-ec2-role" },
+      "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "s3:GetBucketLocation"],
       "Resource": [
         "arn:aws:s3:::safebet-iq-pilot-build",
         "arn:aws:s3:::safebet-iq-pilot-build/pilot/build/*"
