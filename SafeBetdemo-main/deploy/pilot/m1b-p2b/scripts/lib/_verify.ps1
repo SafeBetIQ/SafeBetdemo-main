@@ -91,6 +91,31 @@ function Assert-CapturedProjectConfig($cfg) {
   }
 }
 
+# P2B.5 -- phase-aware expectation for the dedicated Pilot EC2 role's access to the Pilot secret.
+# During BOOTSTRAP the PilotSecretRead policy is NOT yet attached (runtime secret injection disabled),
+# so the role must be DENIED the Pilot secret. During RUNTIME (after 20 -EnableSecretRead) it is ALLOW.
+function Get-PilotSecretExpectation([ValidateSet('bootstrap','runtime')][string]$phase) {
+  if ($phase -eq 'runtime') { return 'allow' }
+  return 'deny'
+}
+
+# P2B.5 -- is the PilotRuntime inline policy already NARROWED (stage-2)? True only when it contains an
+# env-id-scoped prefix and NO broad resources/environments/* wildcard and NO unresolved placeholder.
+function Test-RuntimeIsNarrowed([string]$policyJson) {
+  if ([string]::IsNullOrWhiteSpace($policyJson)) { return $false }
+  if ($policyJson -match 'resources/environments/\*') { return $false }
+  if ($policyJson -match '__NONPILOT_ENV_ID_|__ENVIRONMENT_') { return $false }
+  return ($policyJson -match 'resources/environments/e-[a-z0-9]+/')
+}
+
+# P2B.5 -- prevent stage-1 (broad) PilotRuntime from being RE-APPLIED after stage-2 narrowing, which
+# would silently widen the live runtime policy back to the bootstrap breadth. Fails closed if narrowed.
+function Assert-Stage1NotNarrowed([string]$currentRuntimeJson) {
+  if (Test-RuntimeIsNarrowed $currentRuntimeJson) {
+    Fail "PilotRuntime is already NARROWED (stage-2 applied). Refusing to re-apply the broad stage-1 policy (would widen live permissions). Re-narrow via stage2-ec2-env-scope.ps1 if a change is required."
+  }
+}
+
 # 20-: reconcile an existing dedicated role against the expected shape; abort on any drift.
 function Assert-ExistingRoleMatches($role, [string[]]$expectedInline, [string[]]$forbiddenManaged) {
   if (-not $role) { Fail "existing-role reconcile called with null role" }

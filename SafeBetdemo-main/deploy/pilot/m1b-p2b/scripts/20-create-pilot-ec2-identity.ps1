@@ -77,6 +77,13 @@ if ($roleState -eq 'present') {
   Invoke-AwsJson iam create-role --role-name $role --assume-role-policy-document "file://$polDir/pilot-ec2-trust.json" --tags Key=project,Value=safebet-iq-pilot --max-session-duration 3600 | Out-Null
 }
 
+# P2B.5 one-way latch: never re-apply the broad stage-1 PilotRuntime once stage-2 has narrowed it
+# (re-running the create path must NOT silently widen the live runtime policy back to bootstrap breadth).
+if ((Get-AwsEntityState @('iam','get-role-policy','--role-name',$role,'--policy-name','PilotRuntime')) -eq 'present') {
+  $currentRuntime = (Invoke-AwsJson iam get-role-policy --role-name $role --policy-name PilotRuntime --query "PolicyDocument" --output json | ConvertTo-Json -Depth 30)
+  Assert-Stage1NotNarrowed $currentRuntime
+}
+
 # stage-1 runtime (deny non-Pilot env prefixes); secret-read intentionally NOT attached here
 $stage1 = Build-Stage1Runtime
 Invoke-AwsJson iam put-role-policy --role-name $role --policy-name PilotRuntime --policy-document "file://$stage1" | Out-Null

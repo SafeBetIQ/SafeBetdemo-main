@@ -130,6 +130,22 @@ ShouldThrow '14b rollback incomplete captured config' { Assert-CapturedProjectCo
 $complete = [pscustomobject]@{ name='p'; source=@{x=1}; artifacts=@{x=1}; environment=@{x=1} }
 ShouldNotThrow '14c rollback complete captured config' { Assert-CapturedProjectConfig $complete }
 
+# 15. (P2B.5) Phase-separated Pilot-secret expectation: bootstrap=DENY, runtime=ALLOW
+ShouldBe '15 bootstrap pilot-secret expectation = deny' (Get-PilotSecretExpectation bootstrap) 'deny'
+ShouldBe '15b runtime pilot-secret expectation = allow' (Get-PilotSecretExpectation runtime)   'allow'
+
+# 16. (P2B.5) Stage-2 narrowing detection + stage-1 reapplication guard
+$stage1Json = '{"Statement":[{"Sid":"EbPlatformBucketEnvResourcesStage1","Resource":"arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259/resources/environments/*"}]}'
+$placeholderJson = '{"Statement":[{"Resource":"arn:aws:s3:::eb/resources/environments/__NONPILOT_ENV_ID_1__/*"}]}'
+$stage2Json = '{"Statement":[{"Sid":"EbPlatformBucketPilotEnvExact","Resource":"arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259/resources/environments/e-ab12cd34ef/*"}]}'
+ShouldBe '16 stage-1 broad => not narrowed'   (Test-RuntimeIsNarrowed $stage1Json)      $false
+ShouldBe '16b placeholder => not narrowed'     (Test-RuntimeIsNarrowed $placeholderJson) $false
+ShouldBe '16c empty => not narrowed'           (Test-RuntimeIsNarrowed '')               $false
+ShouldBe '16d stage-2 env-scoped => narrowed'  (Test-RuntimeIsNarrowed $stage2Json)      $true
+ShouldNotThrow '16e reapply allowed while stage-1' { Assert-Stage1NotNarrowed $stage1Json }
+ShouldNotThrow '16f reapply allowed while placeholder' { Assert-Stage1NotNarrowed $placeholderJson }
+ShouldThrow    '16g reapply REFUSED after stage-2 narrowing' { Assert-Stage1NotNarrowed $stage2Json }
+
 Write-Host "`n== results: pass=$($script:pass) fail=$($script:fail) =="
 if ($script:fail -gt 0) { exit 1 }
 exit 0

@@ -43,36 +43,45 @@ aws sts get-caller-identity   # confirm the expected assumed-role
 # ...run the step... then: Remove-Item Env:AWS_ACCESS_KEY_ID,Env:AWS_SECRET_ACCESS_KEY,Env:AWS_SESSION_TOKEN
 ```
 
-## Minimum-safe bootstrap sequence (each script: no flag = PLAN, then `-Apply`)
+## Corrected deployment sequence (each script: no flag = PLAN, then `-Apply`)
+The build produces the application version **before** the EB environment is created; the environment
+boots in a BOOTSTRAP state (no runtime secret) which is verified; the runtime policy is then narrowed;
+only then is the secret enabled and the RUNTIME state verified. The two verification phases are
+separate (`-Phase bootstrap` / `-Phase runtime`).
+
 0. `00-preflight.ps1` — read-only plan + preconditions.
 1. `10-rollback-shared-secret.ps1` *(iam-admin)* — remove `SafeBetPilotSecretRead` from the shared
    `aws-elasticbeanstalk-ec2-role`. **Not restored on rollback (2F).**
 2. `20-create-pilot-ec2-identity.ps1` *(iam-admin)* — create the dedicated role + instance profile with
-   the customer-managed **stage-1** `PilotRuntime` (AWSElasticBeanstalkWebTier **not** attached; the
-   EB-platform S3 Allow is overridden by an explicit **Deny of every existing non-Pilot EB env prefix**,
-   resolved live). **`PilotSecretRead` is intentionally NOT attached yet** — runtime secret injection is
-   disabled. Optional `-WithBoundary`.
+   the customer-managed **stage-1** `PilotRuntime` (AWSElasticBeanstalkWebTier **not** attached; an
+   explicit **Deny of every existing non-Pilot EB env prefix**, resolved live). **`PilotSecretRead` is
+   NOT attached** — runtime secret injection is DISABLED. Optional `-WithBoundary`. (Re-running this
+   create path after stage-2 is **refused** — it will not widen a narrowed `PilotRuntime` back to stage-1.)
 3. `30-provisioner-policy-update.ps1` *(iam-admin)* — new provisioner policy version (prior preserved;
    **never auto-deletes**; HOLD at the 5-version cap). Removes shared-EC2 + Demo-CodeBuild PassRole;
    adds Pilot EC2 PassRole with `iam:PassedToService`; scopes CodeBuild to the exact project ARN.
 4. `40-create-bucket-and-repoint.ps1` *(provisioner)* — create `safebet-iq-pilot-build`
-   (BucketOwnerEnforced, SSE, versioning, full PAB, bucket policy); **capture the complete pre-update
-   CodeBuild config** (`evidence/pre-40-codebuild-project.json`); upload the governed source (version id
-   captured directly from PutObject; uploaded bytes re-verified against the local SHA-256 with
-   `--expected-bucket-owner`); re-point source + artifacts **and set project-level
-   `SAFEBET_APP_COMMIT == ReviewedSha`, preserving the runtime image/compute**; re-read + verify.
-5. **Create the Pilot EB environment with the application + secret reference DISABLED** (instance
-   profile attached). This lets EB assign the environment id without the instance serving the app or
-   reading a secret.
-6. `stage2-ec2-env-scope.ps1` *(iam-admin)* — replace `PilotRuntime` with the **complete** env-scoped
-   stage-2 policy (`resources/environments/<env-id>/*`) and **verify all required statements are
-   preserved** + no broad wildcard/placeholder remains.
-7. `50-verify-and-evidence.ps1` — run the full permission matrix (below). Confirm the bucket-policy
-   real-call checks it prints.
-8. `20-create-pilot-ec2-identity.ps1 -EnableSecretRead` *(iam-admin)* — only now attach `PilotSecretRead`
-   (it refuses while `PilotRuntime` is still stage-1). Then **owner enters the Pilot secret in the AWS
-   Console** and enables the EB `environmentsecrets` reference + the application.
-9. `launch/start-governed-build.ps1` *(provisioner)* — governed build (see below).
+   (BucketOwnerEnforced, SSE, versioning, full PAB, bucket policy); capture the complete pre-update
+   CodeBuild config (`evidence/pre-40-codebuild-project.json`); upload the governed source (version id
+   from PutObject; bytes re-verified vs local SHA-256, `--expected-bucket-owner`); re-point source +
+   artifacts **and set project `SAFEBET_APP_COMMIT == ReviewedSha`, preserving runtime image/compute**.
+5. `launch/start-governed-build.ps1` *(provisioner)* — **governed build of the application artifact**
+   (needs NO secret: only the public anon key + app commit). Produces the versioned application version
+   that the EB environment will serve.
+6. **Create the Pilot EB environment from the built application version, with the runtime secret
+   reference NOT set**, the dedicated instance profile attached. EB assigns the environment id; the
+   instance is in the **BOOTSTRAP** state (no Pilot-secret access, `PilotSecretRead` not attached).
+7. `50-verify-and-evidence.ps1 -Phase bootstrap` — confirm the dedicated role is **DENIED** the Pilot
+   secret (plus all phase-independent rows + the printed bucket-policy real-call checks).
+8. `stage2-ec2-env-scope.ps1` *(iam-admin)* — replace `PilotRuntime` with the **complete** env-scoped
+   stage-2 policy (`resources/environments/<env-id>/*`); verify all required statements preserved and
+   no broad wildcard/placeholder remains.
+9. **Owner enters the Pilot secret in the AWS Console**, then
+   `20-create-pilot-ec2-identity.ps1 -EnableSecretRead` *(iam-admin)* attaches `PilotSecretRead` (it
+   refuses while `PilotRuntime` is still stage-1), then set the EB `environmentsecrets`
+   `SUPABASE_SERVICE_ROLE_KEY` = secret ARN and enable the application.
+10. `50-verify-and-evidence.ps1 -Phase runtime` — confirm the dedicated role is now **ALLOWED** the
+    Pilot secret and the shared role still **DENIED** it; Production access preserved.
 
 ## Governed build invocation (2C) — honest bypass surface
 `launch/start-governed-build.ps1` requires explicit `-ReviewedSha -ExpectedArchiveSha256
@@ -108,13 +117,15 @@ guards, versioned source pinning, and the post-build `version.json.gitCommit` ch
   `ec2:*`, `cloudformation:*`, `autoscaling:*`, `elasticloadbalancing:*`) — region-scoped, **not**
   complete Pilot-only isolation; `30-*` reports this and does not claim otherwise.
 
-## Permission matrix (2E/5)
-`MATRIX.md` + `50-verify-and-evidence.ps1`: ALLOW requires `EvalDecision == allowed`; a missing result
-is a FAILURE. Shared role → Pilot secret DENY; shared role → **Production secret preserved ALLOW**
-(af-south-1 context, B-IAM-1); Pilot role → Prod/Demo/Guardian secrets DENY + unrelated S3 DENY;
-CodeBuild role → runtime secret + StartBuild DENY; provisioner → secret DENY, exact project ops ALLOW,
-**unrelated project mutation DENY**, IAM admin DENY. `simulate-principal-policy` does not evaluate
-bucket policies/SCPs — those are confirmed by the printed real S3 calls.
+## Permission matrix (2E/5) — phase-separated (P2B.5)
+`MATRIX.md` + `50-verify-and-evidence.ps1 -Phase bootstrap|runtime`: ALLOW requires
+`EvalDecision == allowed`; a missing result is a FAILURE. The dedicated **Pilot EC2 role → Pilot secret**
+expectation is **phase-dependent**: **DENY during bootstrap** (before `PilotSecretRead` is attached),
+**ALLOW during runtime** (after `20 -EnableSecretRead`). Phase-independent rows: shared role → Pilot
+secret DENY; shared role → **Production secret preserved ALLOW** (af-south-1, B-IAM-1); Pilot role →
+Prod/Demo/Guardian secrets DENY + unrelated S3 DENY; CodeBuild role → runtime secret + StartBuild DENY;
+provisioner → secret DENY, exact project ops ALLOW, **unrelated project mutation DENY**, IAM admin DENY.
+`simulate-principal-policy` does not evaluate bucket policies/SCPs — confirmed by the printed real S3 calls.
 
 ## Rollback (2F/8) — two sessions
 - `rollback/rollback-provisioner.ps1 -PreUpdateConfigPath evidence/pre-40-codebuild-project.json`
@@ -126,11 +137,12 @@ bucket policies/SCPs — those are confirmed by the printed real S3 calls.
 - **Invariant:** rollback **never** restores Pilot secret access to the shared role
   (`rollback/EXCEPTIONAL-restore-shared-secret.md`).
 
-## Testing (9)
-`scripts/tests/execPack.Tests.ps1` — 37 deterministic assertions over the 14 required scenarios
-(wrong account/identity, missing MFA session, stale app authority, wrong S3 version, archive hash
+## Testing (9 / P2B.5-5)
+`scripts/tests/execPack.Tests.ps1` — 44 deterministic assertions over 16 scenarios (the original 14:
+wrong account/identity, missing MFA session, stale app authority, wrong S3 version, archive hash
 mismatch, wrong Supabase URL, missing/unapproved build inputs, unexpected existing role, AccessDenied vs
-not-found, 5-version limit, bad simulation result, rollback missing config), using a mocked AWS invoker.
-Run: `powershell -ExecutionPolicy Bypass -File scripts/tests/execPack.Tests.ps1`. (The node `npm test`
-runner cannot execute `.ps1`; these are run directly. If PowerShell is unavailable in an environment,
-that must be reported rather than claiming the scripts are tested.)
+not-found, 5-version limit, bad simulation result, rollback missing config; plus **P2B.5**: the
+phase-separated Pilot-secret expectation (bootstrap DENY / runtime ALLOW) and the stage-1-after-stage-2
+reapplication guard), using a mocked AWS invoker. Run: `powershell -ExecutionPolicy Bypass -File
+scripts/tests/execPack.Tests.ps1`. (The node `npm test` runner cannot execute `.ps1`; these are run
+directly. If PowerShell is unavailable, that must be reported rather than claiming the scripts are tested.)
