@@ -15,6 +15,14 @@ $script:FORBIDDEN_BUILD_VARS = @('SUPABASE_SERVICE_ROLE_KEY','SERVICE_ROLE_KEY',
 # The ONLY StartBuild environment overrides the launcher may pass.
 $script:APPROVED_START_OVERRIDES = @('SAFEBET_GIT_COMMIT','NEXT_PUBLIC_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_ANON_KEY','SAFEBET_EB_VERSION')
 
+# P2C.2A -- AWS CLI shorthand-argument builders. Each returns a SINGLE string so PowerShell binds it
+# as ONE argument token. (An inline unquoted comma such as Key=name,Values=... is parsed by
+# PowerShell as an ARRAY separator and splits the shorthand into multiple tokens, malforming the AWS
+# request -- the defect this corrects.) Exercised by the AWS-argument-integrity tests.
+function Get-PilotSecretNameFilter { return 'Key=name,Values=safebet-iq/pilot/supabase-service-role-key' }
+function Get-PilotOwnershipTag     { return 'Key=project,Value=safebet-iq-pilot' }
+function Get-PilotPabConfig        { return 'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true' }
+
 # Assert a CodeBuild project object matches the approved Pilot configuration AND that its
 # project-level SAFEBET_APP_COMMIT equals the reviewed SHA. Pure (takes the parsed project object).
 function Assert-PilotProjectConfig($proj, [string]$ReviewedSha) {

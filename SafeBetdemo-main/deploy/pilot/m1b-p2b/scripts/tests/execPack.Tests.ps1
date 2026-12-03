@@ -146,6 +146,33 @@ ShouldNotThrow '16e reapply allowed while stage-1' { Assert-Stage1NotNarrowed $s
 ShouldNotThrow '16f reapply allowed while placeholder' { Assert-Stage1NotNarrowed $placeholderJson }
 ShouldThrow    '16g reapply REFUSED after stage-2 narrowing' { Assert-Stage1NotNarrowed $stage2Json }
 
+# 17. (P2C.2A) AWS CLI argument integrity -- comma-bearing shorthand must reach the invoker as ONE token.
+ShouldBe '17 secret-filter builder is one comma-joined string' (Get-PilotSecretNameFilter) 'Key=name,Values=safebet-iq/pilot/supabase-service-role-key'
+ShouldBe '17b ownership-tag builder is one comma-joined string' (Get-PilotOwnershipTag) 'Key=project,Value=safebet-iq-pilot'
+ShouldBe '17c pab builder is one comma-joined string' (Get-PilotPabConfig) 'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true'
+
+$script:captured = $null
+Mock { param($a) $script:captured = @($a); @{ Out='0'; Code=0 } }
+
+# fixed --filters call (as 00/10 now invoke it): value is exactly one element; next token is the following flag
+[void](Invoke-AwsJson secretsmanager list-secrets --region eu-west-1 --filters (Get-PilotSecretNameFilter) --query 'length(SecretList)' --output text)
+$fi = [array]::IndexOf($script:captured,'--filters')
+ShouldBe '17d --filters value is a single token' $script:captured[$fi+1] 'Key=name,Values=safebet-iq/pilot/supabase-service-role-key'
+ShouldBe '17e no split Values= token present' (@($script:captured | Where-Object { $_ -like 'Values=*' }).Count) 0
+ShouldBe '17f --filters occupies exactly one slot (next token is --query, not a split remainder)' $script:captured[$fi+2] '--query'
+
+# fixed --tags call (as 20 now invokes it)
+[void](Invoke-AwsJson iam create-role --role-name x --tags (Get-PilotOwnershipTag) --max-session-duration 3600)
+$ti = [array]::IndexOf($script:captured,'--tags')
+ShouldBe '17g --tags value is a single token' $script:captured[$ti+1] 'Key=project,Value=safebet-iq-pilot'
+ShouldBe '17h --tags occupies exactly one slot (next token is --max-session-duration)' $script:captured[$ti+2] '--max-session-duration'
+
+# fixed --public-access-block-configuration call (as 40 now invokes it)
+[void](Invoke-AwsJson s3api put-public-access-block --bucket b --public-access-block-configuration (Get-PilotPabConfig))
+$pi = [array]::IndexOf($script:captured,'--public-access-block-configuration')
+ShouldBe '17i --pab value is a single token' $script:captured[$pi+1] 'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true'
+ShouldBe '17j --pab is the final token (no split remainder)' $script:captured.Count ($pi+2)
+
 Write-Host "`n== results: pass=$($script:pass) fail=$($script:fail) =="
 if ($script:fail -gt 0) { exit 1 }
 exit 0

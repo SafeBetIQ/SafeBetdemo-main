@@ -16,7 +16,7 @@ regains Pilot secret access (3B is not reversed here; see EXCEPTIONAL-restore-sh
 Assert-Identity iam-admin
 
 $role = 'safebet-iq-pilot-eb-ec2-role'
-$instProfile = 'safebet-iq-pilot-eb-ec2-profile'
+$instProfile = 'safebet-iq-pilot-eb-ec2-role'   # P2C.2A Option A: same-name instance profile as the role
 $provArn = 'arn:aws:iam::046276255259:policy/SafeBetIQPilotProvisionerPolicy'
 
 Write-Host "== Rollback STAGE B (iam-admin) =="
