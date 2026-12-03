@@ -1,0 +1,55 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EbEnhancedHealthReportingPilotEnvOnly",
+      "Effect": "Allow",
+      "Action": ["elasticbeanstalk:PutInstanceStatistics"],
+      "Resource": [
+        "arn:aws:elasticbeanstalk:eu-west-1:046276255259:environment/*/safebet-iq-pilot",
+        "arn:aws:elasticbeanstalk:eu-west-1:046276255259:application/*"
+      ]
+    },
+    {
+      "Sid": "EbHealthDescribeReadOnly",
+      "Effect": "Allow",
+      "Action": ["elasticbeanstalk:DescribeEnvironmentHealth", "elasticbeanstalk:DescribeEvents"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "eu-west-1" } }
+    },
+    {
+      "Sid": "CloudWatchLogsOwnGroupOnly",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"],
+      "Resource": "arn:aws:logs:eu-west-1:046276255259:log-group:/aws/elasticbeanstalk/safebet-iq-pilot/*"
+    },
+    {
+      "Sid": "EbPlatformBucketEnvResourcesStage1",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259/resources/environments/*"
+    },
+    {
+      "Sid": "DenyNonPilotEbEnvResources",
+      "Effect": "Deny",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": [
+        "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259/resources/environments/__NONPILOT_ENV_ID_1__/*",
+        "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259/resources/environments/__NONPILOT_ENV_ID_2__/*"
+      ]
+    },
+    {
+      "Sid": "EbPlatformBucketListScoped",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Resource": "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259",
+      "Condition": { "StringLike": { "s3:prefix": ["resources/environments/*"] } }
+    },
+    {
+      "Sid": "PilotBuildArtifactReadOnly",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::safebet-iq-pilot-build/pilot/build/*"
+    }
+  ]
+}

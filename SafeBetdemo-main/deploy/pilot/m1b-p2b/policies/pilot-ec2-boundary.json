@@ -1,0 +1,70 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BoundaryAllowEbWebTierScoped",
+      "Effect": "Allow",
+      "Action": [
+        "elasticbeanstalk:PutInstanceStatistics",
+        "elasticbeanstalk:DescribeEnvironmentHealth",
+        "elasticbeanstalk:DescribeEvents",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents",
+        "logs:DescribeLogStreams",
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:PutObject",
+        "s3:ListBucket",
+        "s3:GetBucketLocation",
+        "secretsmanager:GetSecretValue",
+        "sts:AssumeRole"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "eu-west-1"
+        }
+      }
+    },
+    {
+      "Sid": "BoundaryDenyEverythingOutsideEuWest1",
+      "Effect": "Deny",
+      "NotAction": [
+        "sts:AssumeRole",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": "eu-west-1"
+        }
+      }
+    },
+    {
+      "Sid": "BoundaryHardDenySensitiveServices",
+      "Effect": "Deny",
+      "Action": [
+        "bedrock:*",
+        "aws-marketplace:*",
+        "iam:*",
+        "sts:AssumeRole",
+        "kms:Decrypt",
+        "ec2:*",
+        "dynamodb:*",
+        "rds:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::046276255259:role/safebet-iq-pilot-eb-ec2-role"
+        }
+      }
+    },
+    {
+      "Sid": "BoundaryDenyNonPilotSecrets",
+      "Effect": "Deny",
+      "Action": "secretsmanager:*",
+      "NotResource": "arn:aws:secretsmanager:eu-west-1:046276255259:secret:safebet-iq/pilot/supabase-service-role-key*"
+    }
+  ]
+}

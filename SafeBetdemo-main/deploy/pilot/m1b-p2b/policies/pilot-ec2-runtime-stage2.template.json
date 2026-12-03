@@ -1,0 +1,43 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EbEnhancedHealthReportingPilotEnvExact",
+      "Effect": "Allow",
+      "Action": ["elasticbeanstalk:PutInstanceStatistics"],
+      "Resource": "__ENVIRONMENT_ARN__"
+    },
+    {
+      "Sid": "EbHealthDescribeReadOnly",
+      "Effect": "Allow",
+      "Action": ["elasticbeanstalk:DescribeEnvironmentHealth", "elasticbeanstalk:DescribeEvents"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "eu-west-1" } }
+    },
+    {
+      "Sid": "CloudWatchLogsOwnGroupOnly",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"],
+      "Resource": "arn:aws:logs:eu-west-1:046276255259:log-group:/aws/elasticbeanstalk/safebet-iq-pilot/*"
+    },
+    {
+      "Sid": "EbPlatformBucketPilotEnvExact",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259/resources/environments/__ENVIRONMENT_ID__/*"
+    },
+    {
+      "Sid": "EbPlatformBucketListPilotEnvExact",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Resource": "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259",
+      "Condition": { "StringLike": { "s3:prefix": ["resources/environments/__ENVIRONMENT_ID__/*"] } }
+    },
+    {
+      "Sid": "PilotBuildArtifactReadOnly",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::safebet-iq-pilot-build/pilot/build/*"
+    }
+  ]
+}
