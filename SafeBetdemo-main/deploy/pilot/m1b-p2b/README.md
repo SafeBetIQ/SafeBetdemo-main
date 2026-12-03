@@ -52,11 +52,13 @@ separate (`-Phase bootstrap` / `-Phase runtime`).
 0. `00-preflight.ps1` — read-only plan + preconditions.
 1. `10-rollback-shared-secret.ps1` *(iam-admin)* — remove `SafeBetPilotSecretRead` from the shared
    `aws-elasticbeanstalk-ec2-role`. **Not restored on rollback (2F).**
-2. `20-create-pilot-ec2-identity.ps1` *(iam-admin)* — create the dedicated role + instance profile with
-   the customer-managed **stage-1** `PilotRuntime` (AWSElasticBeanstalkWebTier **not** attached; an
-   explicit **Deny of every existing non-Pilot EB env prefix**, resolved live). **`PilotSecretRead` is
-   NOT attached** — runtime secret injection is DISABLED. Optional `-WithBoundary`. (Re-running this
-   create path after stage-2 is **refused** — it will not widen a narrowed `PilotRuntime` back to stage-1.)
+2. `20-create-pilot-ec2-identity.ps1` *(iam-admin)* — create the dedicated role **`safebet-iq-pilot-eb-ec2-role`**
+   and a **same-named instance profile `safebet-iq-pilot-eb-ec2-role`** (P2C.2A Option A — the IAM Console
+   auto-creates the instance profile with the role's name; the pack references that same name) with the
+   customer-managed **stage-1** `PilotRuntime` (AWSElasticBeanstalkWebTier **not** attached; an explicit
+   **Deny of every existing non-Pilot EB env prefix**, resolved live). **`PilotSecretRead` is NOT attached**
+   — runtime secret injection is DISABLED. Optional `-WithBoundary`. (Re-running this create path after
+   stage-2 is **refused** — it will not widen a narrowed `PilotRuntime` back to stage-1.)
 3. `30-provisioner-policy-update.ps1` *(iam-admin)* — new provisioner policy version (prior preserved;
    **never auto-deletes**; HOLD at the 5-version cap). Removes shared-EC2 + Demo-CodeBuild PassRole;
    adds Pilot EC2 PassRole with `iam:PassedToService`; scopes CodeBuild to the exact project ARN.

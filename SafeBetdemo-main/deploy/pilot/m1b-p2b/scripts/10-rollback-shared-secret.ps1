@@ -11,6 +11,7 @@ decision with justification (see rollback/EXCEPTIONAL-restore-shared-secret.md).
 #>
 [CmdletBinding()] param([switch]$Apply)
 . "$PSScriptRoot/lib/_guard.ps1"
+. "$PSScriptRoot/lib/_verify.ps1"
 Assert-Identity iam-admin
 
 $role = 'aws-elasticbeanstalk-ec2-role'
@@ -20,7 +21,7 @@ $pol  = 'SafeBetPilotSecretRead'
 $inline = Invoke-AwsJson iam list-role-policies --role-name $role --query "PolicyNames" --output json
 if ($inline -notcontains $pol) { Write-Host "[idempotent] $pol already absent from $role -- nothing to do."; return }
 
-$pilotSecret = [int](Invoke-AwsJson secretsmanager list-secrets --region eu-west-1 --filters Key=name,Values=safebet-iq/pilot/supabase-service-role-key --query "length(SecretList)" --output text)
+$pilotSecret = [int](Invoke-AwsJson secretsmanager list-secrets --region eu-west-1 --filters (Get-PilotSecretNameFilter) --query "length(SecretList)" --output text)
 $pilotEnv    = [int](Invoke-AwsJson elasticbeanstalk describe-environments --region eu-west-1 --environment-names safebet-iq-pilot --query "length(Environments[?Status!='Terminated'])" --output text)
 if ($pilotSecret -ne 0) { Fail "pilot secret exists; a live workload may depend on it. Resolve before removing shared access." }
 if ($pilotEnv    -ne 0) { Fail "pilot env exists; confirm it does not use the shared role before removing." }

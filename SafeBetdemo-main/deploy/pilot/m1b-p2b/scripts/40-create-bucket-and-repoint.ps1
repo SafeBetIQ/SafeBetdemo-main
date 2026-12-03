@@ -40,7 +40,7 @@ elseif ($state -eq 'absent') { Invoke-AwsJson s3api create-bucket --bucket $buck
 else { Fail "bucket $bucket probe = $state -- refuse (AccessDenied is NOT absence)." }
 
 Invoke-AwsJson s3api put-bucket-ownership-controls --bucket $bucket --expected-bucket-owner $acct --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerEnforced}]' | Out-Null
-Invoke-AwsJson s3api put-public-access-block --bucket $bucket --expected-bucket-owner $acct --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true | Out-Null
+Invoke-AwsJson s3api put-public-access-block --bucket $bucket --expected-bucket-owner $acct --public-access-block-configuration (Get-PilotPabConfig) | Out-Null
 Invoke-AwsJson s3api put-bucket-versioning --bucket $bucket --expected-bucket-owner $acct --versioning-configuration Status=Enabled | Out-Null
 Invoke-AwsJson s3api put-bucket-encryption --bucket $bucket --expected-bucket-owner $acct --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"},"BucketKeyEnabled":true}]}' | Out-Null
 Invoke-AwsJson s3api put-bucket-policy --bucket $bucket --expected-bucket-owner $acct --policy "file://$pol" | Out-Null

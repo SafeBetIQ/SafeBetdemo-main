@@ -21,7 +21,7 @@ Assert-Identity iam-admin
 
 $polDir  = Join-Path $PSScriptRoot '..' 'policies'
 $role    = 'safebet-iq-pilot-eb-ec2-role'
-$instProfile = 'safebet-iq-pilot-eb-ec2-profile'
+$instProfile = 'safebet-iq-pilot-eb-ec2-role'   # P2C.2A Option A: same-name instance profile as the role
 $acct    = '046276255259'
 
 # ---- resolve the concrete stage-1 runtime policy (deny all non-Pilot EB env prefixes) ----
@@ -74,7 +74,7 @@ if ($roleState -eq 'present') {
   Assert-ExistingRoleMatches $recon $expectInline @('AWSElasticBeanstalkWebTier','AmazonS3FullAccess','AdministratorAccess')
   Write-Host "[idempotent] existing role reconciled OK (trust/tags/inline/managed); boundary=$boundary"
 } else {
-  Invoke-AwsJson iam create-role --role-name $role --assume-role-policy-document "file://$polDir/pilot-ec2-trust.json" --tags Key=project,Value=safebet-iq-pilot --max-session-duration 3600 | Out-Null
+  Invoke-AwsJson iam create-role --role-name $role --assume-role-policy-document "file://$polDir/pilot-ec2-trust.json" --tags (Get-PilotOwnershipTag) --max-session-duration 3600 | Out-Null
 }
 
 # P2B.5 one-way latch: never re-apply the broad stage-1 PilotRuntime once stage-2 has narrowed it
