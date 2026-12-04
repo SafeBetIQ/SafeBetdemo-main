@@ -29,72 +29,75 @@
       }
     },
     {
-      "Sid": "RestrictSourceObjectWritesToApprovedDeployers",
+      "Sid": "DenyUnapprovedObjectWrites",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["s3:PutObject"],
+      "Resource": "arn:aws:s3:::safebet-iq-pilot-build/*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner",
+            "arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "RestrictSourceObjectWritesToProvisionerOnly",
       "Effect": "Deny",
       "Principal": "*",
       "Action": ["s3:PutObject"],
       "Resource": "arn:aws:s3:::safebet-iq-pilot-build/pilot/source/*",
       "Condition": {
         "StringNotEquals": {
-          "aws:PrincipalArn": [
-            "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner",
-            "arn:aws:iam::046276255259:role/SafeBetIQPilotIamAdmin"
-          ]
+          "aws:PrincipalArn": "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner"
         }
       }
     },
     {
-      "Sid": "RestrictBuildArtifactWritesToBuildPrincipal",
+      "Sid": "RestrictBuildArtifactWritesToCodeBuildOnly",
       "Effect": "Deny",
       "Principal": "*",
       "Action": ["s3:PutObject"],
       "Resource": "arn:aws:s3:::safebet-iq-pilot-build/pilot/build/*",
       "Condition": {
         "StringNotEquals": {
-          "aws:PrincipalArn": [
-            "arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role",
-            "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner",
-            "arn:aws:iam::046276255259:role/SafeBetIQPilotIamAdmin"
-          ]
+          "aws:PrincipalArn": "arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role"
         }
       }
     },
     {
-      "Sid": "DenyWritesOutsideApprovedPrefixes",
+      "Sid": "DenyObjectAndVersionDeletionExceptRootRecovery",
       "Effect": "Deny",
       "Principal": "*",
-      "Action": ["s3:PutObject"],
+      "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"],
       "Resource": "arn:aws:s3:::safebet-iq-pilot-build/*",
       "Condition": {
-        "StringNotLike": {
-          "s3:prefix": ["pilot/source/*", "pilot/build/*"]
+        "StringNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::046276255259:root"
         }
       }
     },
     {
-      "Sid": "DenyObjectAndVersionDeletionExceptGovernedRecovery",
+      "Sid": "DenyBucketConfigChangesExceptProvisionerAndRootRecovery",
       "Effect": "Deny",
       "Principal": "*",
       "Action": [
-        "s3:DeleteObject",
-        "s3:DeleteObjectVersion",
-        "s3:PutBucketVersioning",
         "s3:DeleteBucket",
-        "s3:DeleteBucketPolicy",
-        "s3:PutBucketPolicy",
+        "s3:PutBucketVersioning",
         "s3:PutEncryptionConfiguration",
         "s3:PutBucketPublicAccessBlock",
-        "s3:PutBucketOwnershipControls"
+        "s3:PutBucketOwnershipControls",
+        "s3:PutBucketPolicy",
+        "s3:DeleteBucketPolicy"
       ],
-      "Resource": [
-        "arn:aws:s3:::safebet-iq-pilot-build",
-        "arn:aws:s3:::safebet-iq-pilot-build/*"
-      ],
+      "Resource": "arn:aws:s3:::safebet-iq-pilot-build",
       "Condition": {
         "StringNotEquals": {
           "aws:PrincipalArn": [
-            "arn:aws:iam::046276255259:role/SafeBetIQPilotIamAdmin",
-            "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner"
+            "arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner",
+            "arn:aws:iam::046276255259:root"
           ]
         }
       }
