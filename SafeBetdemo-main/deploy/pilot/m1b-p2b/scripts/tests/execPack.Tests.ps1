@@ -200,6 +200,56 @@ ShouldBe '18h stage2 retains GetBucketLocation' ([bool]$loc2) $true
 ShouldBe '18i stage2 GetBucketLocation has NO condition' ($loc2.PSObject.Properties.Name -contains 'Condition') $false
 ShouldBe '18j stage2 ListBucket prefix-scoped to the exact env placeholder' ([bool](@($lst2.Condition.StringLike.'s3:prefix') -match '__ENVIRONMENT_ID__')) $true
 
+# 19. (P2C.3A) dedicated-bucket policy STATIC structure matrix. These are static policy-document tests
+#     (NOT IAM simulation and NOT live S3 enforcement -- no bucket exists yet). They assert the policy
+#     grants/denies are expressed with valid, resource-ARN/principal-ARN mechanisms and reference no
+#     nonexistent identity.
+$bp = Get-Content "$PSScriptRoot/../../policies/pilot-build-bucket-policy.json" -Raw | ConvertFrom-Json
+function BStmt($sid){ @($bp.Statement | Where-Object { $_.Sid -eq $sid })[0] }
+function BActs($s){ @($s.Action) }
+function BNotEq($s){ if (($s.PSObject.Properties.Name -contains 'Condition') -and ($s.Condition.PSObject.Properties.Name -contains 'StringNotEquals')) { @($s.Condition.StringNotEquals.'aws:PrincipalArn') } else { @() } }
+$PROV='arn:aws:iam::046276255259:role/SafeBetIQPilotProvisioner'; $CB='arn:aws:iam::046276255259:role/safebet-iq-pilot-codebuild-role'; $EC2='arn:aws:iam::046276255259:role/safebet-iq-pilot-eb-ec2-role'; $ROOT='arn:aws:iam::046276255259:root'; $SHARED='arn:aws:iam::046276255259:role/aws-elasticbeanstalk-ec2-role'
+
+# no dependence on the nonexistent IAM identity anywhere in the policy
+ShouldBe '19 no SafeBetIQPilotIamAdmin reference' ([bool]((Get-Content "$PSScriptRoot/../../policies/pilot-build-bucket-policy.json" -Raw) -match 'SafeBetIQPilotIamAdmin')) $false
+# insecure transport denied
+$it=BStmt 'DenyInsecureTransport'; ShouldBe '19a insecure transport denied' ("$($it.Effect)|$($it.Condition.Bool.'aws:SecureTransport')") 'Deny|false'
+# shared Prod/Demo role fully denied
+$sh=BStmt 'DenySharedProdDemoEc2Role'; ShouldBe '19b shared role denied (all s3)' ("$($sh.Effect)|$(@($sh.Condition.StringEquals.'aws:PrincipalArn'))") "Deny|$SHARED"
+# unauthorized principal denial for object writes (only provisioner + codebuild excepted; NO IamAdmin)
+$uw=BStmt 'DenyUnapprovedObjectWrites'; ShouldBe '19c unapproved writes denied (PutObject)' ("$($uw.Effect)|$((BActs $uw) -join ',')") 'Deny|s3:PutObject'
+ShouldBe '19d unapproved-write exception set is exactly provisioner+codebuild' (((BNotEq $uw) | Sort-Object) -join ';') ((@($PROV,$CB) | Sort-Object) -join ';')
+# source writes restricted to provisioner only (=> CodeBuild source write denial)
+$rs=BStmt 'RestrictSourceObjectWritesToProvisionerOnly'; ShouldBe '19e source-write exception is provisioner only (CodeBuild source write denied)' ((BNotEq $rs) -join ';') $PROV
+# build-artifact writes restricted to CodeBuild only (=> provisioner cannot overwrite build output: provenance)
+$rb=BStmt 'RestrictBuildArtifactWritesToCodeBuildOnly'; ShouldBe '19f build-write exception is codebuild only (provisioner build overwrite denied)' ((BNotEq $rb) -join ';') $CB
+# approved provisioner source upload allowed
+$ap=BStmt 'AllowPilotProvisionerManageSource'; ShouldBe '19g provisioner source upload allowed' ("$($ap.Effect)|$([bool]((BActs $ap) -contains 's3:PutObject'))|$([bool](@($ap.Resource) -like '*/pilot/source/*'))") 'Allow|True|True'
+# approved codebuild artifact upload allowed
+$ab=BStmt 'AllowPilotCodeBuildWriteBuildOutput'; ShouldBe '19h codebuild artifact upload allowed' ("$($ab.Effect)|$([bool]((BActs $ab) -contains 's3:PutObject'))|$($ab.Resource)") 'Allow|True|arn:aws:s3:::safebet-iq-pilot-build/pilot/build/*'
+# pilot EC2 artifact read allowed, and NO write granted to EC2
+$ae=BStmt 'AllowPilotEc2ArtifactReadOnlyVersions'; ShouldBe '19i EC2 artifact read allowed' ([bool]((BActs $ae) -contains 's3:GetObject')) $true
+ShouldBe '19j EC2 has no PutObject in its allow' ([bool]((BActs $ae) -contains 's3:PutObject')) $false
+# unauthorized version deletion denied except root (governed recovery), nobody else
+$dd=BStmt 'DenyObjectAndVersionDeletionExceptRootRecovery'; ShouldBe '19k version deletion denied except root' ("$($dd.Effect)|$([bool]((BActs $dd) -contains 's3:DeleteObjectVersion'))|$((BNotEq $dd) -join ';')") "Deny|True|$ROOT"
+# bucket config/policy changes denied except provisioner (operational) + root (emergency)
+$dc=BStmt 'DenyBucketConfigChangesExceptProvisionerAndRootRecovery'; ShouldBe '19l config/policy change exception is provisioner+root' (((BNotEq $dc) | Sort-Object) -join ';') ((@($PROV,$ROOT) | Sort-Object) -join ';')
+ShouldBe '19m PutBucketPolicy is governed by the config-change deny' ([bool]((BActs $dc) -contains 's3:PutBucketPolicy')) $true
+# governed recovery uses an EXISTING identity (root), not a nonexistent role (in both recovery-gated denies)
+ShouldBe '19n root is the version-deletion recovery identity' ([bool]((BNotEq $dd) -contains $ROOT)) $true
+ShouldBe '19n2 root is a config-change recovery identity' ([bool]((BNotEq $dc) -contains $ROOT)) $true
+# no Allow grants PutObject on an object ARN outside the two approved prefixes
+$allowPut = @($bp.Statement | Where-Object { $_.Effect -eq 'Allow' -and ((BActs $_) -contains 's3:PutObject') })
+$putObjArns = @($allowPut | ForEach-Object { @($_.Resource) } | Where-Object { $_ -like '*/*' })
+$badPut = @($putObjArns | Where-Object { ($_ -notlike '*/pilot/source/*') -and ($_ -notlike '*/pilot/build/*') })
+ShouldBe '19o no Allow PutObject outside approved prefixes' ($badPut.Count) 0
+# provisioner identity policy must NOT grant object PutObject outside the source prefix (provenance)
+$pp = Get-Content "$PSScriptRoot/../../policies/provisioner-policy-proposed.json" -Raw | ConvertFrom-Json
+$provPut = @($pp.Statement | Where-Object { $_.Effect -eq 'Allow' -and ((@($_.Action)) -contains 's3:PutObject') })
+$provPutArns = @($provPut | ForEach-Object { @($_.Resource) })
+$provBad = @($provPutArns | Where-Object { ($_ -like '*safebet-iq-pilot-build*') -and ($_ -notlike '*/pilot/source/*') })
+ShouldBe '19p provisioner PutObject on pilot bucket is source-prefix scoped only' ($provBad.Count) 0
+
 Write-Host "`n== results: pass=$($script:pass) fail=$($script:fail) =="
 if ($script:fail -gt 0) { exit 1 }
 exit 0

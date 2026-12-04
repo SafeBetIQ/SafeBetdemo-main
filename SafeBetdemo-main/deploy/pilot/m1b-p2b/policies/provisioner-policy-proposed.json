@@ -59,29 +59,39 @@
       }
     },
     {
-      "Sid": "PilotBuildArtifacts",
+      "Sid": "PilotBuildBucketManagement",
       "Effect": "Allow",
       "Action": [
         "s3:CreateBucket",
-        "s3:PutObject",
-        "s3:GetObject",
-        "s3:GetObjectVersion",
         "s3:ListBucket",
         "s3:GetBucketLocation",
         "s3:GetBucketVersioning",
         "s3:PutBucketVersioning",
         "s3:PutBucketTagging",
+        "s3:GetBucketPublicAccessBlock",
         "s3:PutBucketPublicAccessBlock",
+        "s3:GetEncryptionConfiguration",
         "s3:PutEncryptionConfiguration",
+        "s3:GetBucketOwnershipControls",
         "s3:PutBucketOwnershipControls",
-        "s3:PutBucketPolicy",
-        "s3:GetBucketPolicy"
+        "s3:GetBucketPolicy",
+        "s3:PutBucketPolicy"
       ],
+      "Resource": "arn:aws:s3:::safebet-iq-pilot-build"
+    },
+    {
+      "Sid": "PilotSourceObjectWriteAndReadOnly",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::safebet-iq-pilot-build/pilot/source/*"
+    },
+    {
+      "Sid": "PilotEbPlatformBucketForEnvCreation",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:ListBucket", "s3:GetBucketLocation"],
       "Resource": [
         "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259",
-        "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259/*",
-        "arn:aws:s3:::safebet-iq-pilot-*",
-        "arn:aws:s3:::safebet-iq-pilot-*/*"
+        "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259/*"
       ]
     },
     {
