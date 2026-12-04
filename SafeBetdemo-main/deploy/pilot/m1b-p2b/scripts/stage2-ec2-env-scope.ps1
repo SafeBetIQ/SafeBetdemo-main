@@ -35,7 +35,7 @@ Invoke-AwsJson iam put-role-policy --role-name $role --policy-name PilotRuntime 
 # verify the narrowed policy PRESERVES all required statements and dropped the stage-1 breadth
 $applied = Invoke-AwsJson iam get-role-policy --role-name $role --policy-name PilotRuntime --query "PolicyDocument" --output json
 $sids = @($applied.Statement | ForEach-Object { $_.Sid })
-$required = @('EbEnhancedHealthReportingPilotEnvExact','EbHealthDescribeReadOnly','CloudWatchLogsOwnGroupOnly','EbPlatformBucketPilotEnvExact','EbPlatformBucketListPilotEnvExact','PilotBuildArtifactReadOnly')
+$required = @('EbEnhancedHealthReportingPilotEnvExact','EbHealthDescribeReadOnly','CloudWatchLogsOwnGroupOnly','EbPlatformBucketPilotEnvExact','EbPlatformBucketListPilotEnvExact','EbPlatformBucketLocation','PilotBuildArtifactReadOnly')
 foreach ($r in $required) { if ($sids -notcontains $r) { Fail "stage-2 narrowed policy is MISSING required statement '$r' -- do not proceed." } }
 $appliedJson = ($applied | ConvertTo-Json -Depth 30)
 if ($appliedJson -match 'resources/environments/\*') { Fail "stage-2 still contains broad resources/environments/* -- narrowing failed." }

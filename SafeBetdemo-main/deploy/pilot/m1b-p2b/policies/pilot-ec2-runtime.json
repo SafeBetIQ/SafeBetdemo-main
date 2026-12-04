@@ -41,9 +41,15 @@
     {
       "Sid": "EbPlatformBucketListScoped",
       "Effect": "Allow",
-      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Action": ["s3:ListBucket"],
       "Resource": "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259",
       "Condition": { "StringLike": { "s3:prefix": ["resources/environments/*"] } }
+    },
+    {
+      "Sid": "EbPlatformBucketLocation",
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketLocation"],
+      "Resource": "arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259"
     },
     {
       "Sid": "PilotBuildArtifactReadOnly",

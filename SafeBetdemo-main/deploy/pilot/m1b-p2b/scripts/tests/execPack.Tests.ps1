@@ -173,6 +173,33 @@ $pi = [array]::IndexOf($script:captured,'--public-access-block-configuration')
 ShouldBe '17i --pab value is a single token' $script:captured[$pi+1] 'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true'
 ShouldBe '17j --pab is the final token (no split remainder)' $script:captured.Count ($pi+2)
 
+# 18. (P2C.3) bucket-location split -- GetBucketLocation must NOT carry an s3:prefix condition;
+#     ListBucket must remain prefix-scoped; stage-1 matches the approved attached shape; stage-2 keeps both.
+$polDir  = "$PSScriptRoot/../../policies"
+$stage1  = Get-Content "$polDir/pilot-ec2-runtime.json" -Raw | ConvertFrom-Json
+$loc1    = @($stage1.Statement | Where-Object { $_.Sid -eq 'EbPlatformBucketLocation' })[0]
+$lst1    = @($stage1.Statement | Where-Object { $_.Sid -eq 'EbPlatformBucketListScoped' })[0]
+$deny1   = @($stage1.Statement | Where-Object { $_.Sid -eq 'DenyNonPilotEbEnvResources' })[0]
+ShouldBe '18 stage1 GetBucketLocation statement present' ([bool]$loc1) $true
+ShouldBe '18a stage1 GetBucketLocation action is GetBucketLocation' ((@($loc1.Action)) -join ',') 's3:GetBucketLocation'
+ShouldBe '18b stage1 GetBucketLocation has NO condition' ($loc1.PSObject.Properties.Name -contains 'Condition') $false
+ShouldBe '18c stage1 GetBucketLocation scoped to the EB bucket' $loc1.Resource 'arn:aws:s3:::elasticbeanstalk-eu-west-1-046276255259'
+ShouldBe '18d stage1 ListBucket action is ListBucket only' ((@($lst1.Action)) -join ',') 's3:ListBucket'
+ShouldBe '18e stage1 ListBucket remains prefix-scoped' ([bool]($lst1.Condition.StringLike.'s3:prefix')) $true
+# reusable template must NOT hardcode current non-Pilot env ids
+ShouldBe '18f stage1 template keeps non-Pilot placeholders (not hardcoded ids)' ([bool]((@($deny1.Resource) -join ',') -match '__NONPILOT_ENV_ID_')) $true
+# stage-1 Sid set equals the approved attached PilotRuntime.json (8 statements incl. split)
+$attachedSids = @('EbEnhancedHealthReportingPilotEnvOnly','EbHealthDescribeReadOnly','CloudWatchLogsOwnGroupOnly','EbPlatformBucketEnvResourcesStage1','DenyNonPilotEbEnvResources','EbPlatformBucketListScoped','EbPlatformBucketLocation','PilotBuildArtifactReadOnly') | Sort-Object
+$stage1Sids = @($stage1.Statement | ForEach-Object { $_.Sid }) | Sort-Object
+ShouldBe '18g stage1 Sid set matches approved attached JSON' (($stage1Sids) -join ',') (($attachedSids) -join ',')
+
+$stage2 = Get-Content "$polDir/pilot-ec2-runtime-stage2.template.json" -Raw | ConvertFrom-Json
+$loc2   = @($stage2.Statement | Where-Object { $_.Sid -eq 'EbPlatformBucketLocation' })[0]
+$lst2   = @($stage2.Statement | Where-Object { $_.Sid -eq 'EbPlatformBucketListPilotEnvExact' })[0]
+ShouldBe '18h stage2 retains GetBucketLocation' ([bool]$loc2) $true
+ShouldBe '18i stage2 GetBucketLocation has NO condition' ($loc2.PSObject.Properties.Name -contains 'Condition') $false
+ShouldBe '18j stage2 ListBucket prefix-scoped to the exact env placeholder' ([bool](@($lst2.Condition.StringLike.'s3:prefix') -match '__ENVIRONMENT_ID__')) $true
+
 Write-Host "`n== results: pass=$($script:pass) fail=$($script:fail) =="
 if ($script:fail -gt 0) { exit 1 }
 exit 0
