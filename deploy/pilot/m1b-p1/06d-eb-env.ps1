@@ -2,18 +2,16 @@
 # AWS-mutating; provisioner identity only. DEPENDS ON 07 (application version) + 06a (ACM cert).
 # Deploys the Pilot application version with the 5 Pilot env vars and HTTPS via the ACM cert.
 #
-# ─── DEPRECATED (M1B-P2D.3) — DO NOT RUN ─────────────────────────────────────
-# This launcher is SUPERSEDED by the staged, owner-MFA bootstrap script
-# `M1B-P2D3-CreatePilotBootstrap.ps1`. It is retained for historical reference only.
-# It is unsafe to run as-is because it:
+# ─── RETIRED (M1B-P2D.4) — HISTORICAL REFERENCE ONLY, NEVER RUN ──────────────
+# This launcher is PERMANENTLY RETIRED and SUPERSEDED by the staged, owner-MFA bootstrap
+# script `M1B-P2D3-CreatePilotBootstrap.ps1`. It is retained solely as historical reference.
+# It is unsafe to run because it:
 #   • resolves the RETIRED 'Node.js 20 / Amazon Linux 2023' solution stack (AWS retired
 #     Node 20 AL2023 on 2026-08-13) and fails closed when none is found;
 #   • attaches the SHARED default `aws-elasticbeanstalk-ec2-role` (not the dedicated
 #     `safebet-iq-pilot-eb-ec2-role`), uses MaxSize=2, and mutates public DNS.
-# Fail closed unless an operator explicitly opts in for historical/manual use.
-if ($env:SAFEBET_ALLOW_DEPRECATED_06D -ne 'I_UNDERSTAND_THIS_IS_DEPRECATED') {
-  throw 'DEPRECATED (M1B-P2D.3): 06d-eb-env.ps1 is superseded by M1B-P2D3-CreatePilotBootstrap.ps1 and targets the RETIRED Node.js 20 AL2023 stack. Refusing to run. Set SAFEBET_ALLOW_DEPRECATED_06D=I_UNDERSTAND_THIS_IS_DEPRECATED only to run it knowingly for historical reference.'
-}
+# There is NO override: it refuses unconditionally.
+throw 'RETIRED (M1B-P2D.4): 06d-eb-env.ps1 is permanently retired (superseded by M1B-P2D3-CreatePilotBootstrap.ps1; targets the RETIRED Node.js 20 AL2023 stack). It will not run and exists only as historical reference. There is no override.'
 # ─────────────────────────────────────────────────────────────────────────────
 . "$PSScriptRoot/00-common-guards.ps1"
 Assert-AwsProvisionerIdentity
