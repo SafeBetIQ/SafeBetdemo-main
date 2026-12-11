@@ -112,7 +112,15 @@ test('guardianDispatchState: referral actions → REFERRED; others → PUBLISHED
 test('detection→enforcement bypass impossible: no AUTHORISED contract → BLOCKED (must go through C8)', () => {
   assert.equal(orch({ authorised: null }).status, 'ORCHESTRATION_BLOCKED');
 });
-test('worker: poison message → error (→ DLQ); persistence plan sane', () => {
+test('worker: poison message → error (→ DLQ); persistence plan sane', (t) => {
+  // Deterministic clock: the WORKER path (unlike orch(), which injects `now: NOW`) uses the real
+  // system clock, so the fixed synthetic authorisation (fixture expiresAt 2026-12-10) must be
+  // evaluated at the test's canonical NOW (2026-09-12) to exercise the happy path. We mock only
+  // the clock via node:test timers — we do NOT extend the fixture expiry, touch Guardian source,
+  // or weaken enforcement. The mock is auto-restored by the runner after the test; we also reset
+  // and assert restoration explicitly below.
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  assert.equal(new Date().toISOString(), NOW.toISOString(), 'clock should be pinned to NOW');
   const w = new GuardianEnforcementWorker();
   assert.throws(() => w.process({ product: 'GUARDIAN', schemaVersion: 'c9', eventType: 'guardian.enforcement.orchestrate', jurisdiction: 'ZA-GP', correlationId: 'c', idempotencyKey: 'k', occurredAt: NOW.toISOString(), authorisationReference: 'REAL-AUTH-999', providerScenario: 'ACK_ACTIONED' }), OrchestrationPoisonMessageError);
   const out = w.process({ product: 'GUARDIAN', schemaVersion: 'c9', eventType: 'guardian.enforcement.orchestrate', jurisdiction: 'ZA-GP', correlationId: 'c', idempotencyKey: 'pk1', occurredAt: NOW.toISOString(), authorisationReference: 'AUTH-SYNTH-0001', providerScenario: 'ACK_ACTIONED' });
@@ -121,4 +129,19 @@ test('worker: poison message → error (→ DLQ); persistence plan sane', () => 
   assert.ok(tables.includes('enforcement_orchestration') && tables.includes('provider_response'));
   const orchRow = plan.rows.find((r) => r.table === 'enforcement_orchestration');
   assert.equal(orchRow.row.is_real_provider, false); assert.equal(orchRow.row.is_external_network_call, false);
+  // Explicitly restore the real clock and verify restoration within this test.
+  t.mock.timers.reset();
+  assert.notEqual(new Date().toISOString(), NOW.toISOString(), 'real clock should be restored after reset');
+});
+
+test('worker: expired synthetic authorisation (AUTH-EXPIRED) → ORCHESTRATION_BLOCKED, no provider request', () => {
+  // Real-clock worker-level coverage of an EXPIRED authorisation (fixture expiresAt 2020-01-01Z is
+  // expired under any clock — no mocking). Complements orch()-based scenario 2 and preserves
+  // expired-authorisation enforcement coverage at the worker boundary.
+  const w = new GuardianEnforcementWorker();
+  const out = w.process({ product: 'GUARDIAN', schemaVersion: 'c9', eventType: 'guardian.enforcement.orchestrate', jurisdiction: 'ZA-GP', correlationId: 'c', idempotencyKey: 'exp1', occurredAt: NOW.toISOString(), authorisationReference: 'AUTH-EXPIRED', providerScenario: 'ACK_ACTIONED' });
+  const d = out.decision;
+  assert.equal(d.status, 'ORCHESTRATION_BLOCKED');
+  assert.ok(d.reasonCodes.includes('AUTHORISATION_EXPIRED'));
+  assert.equal(d.requestPayloadHash, null);
 });
