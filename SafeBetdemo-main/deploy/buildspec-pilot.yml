@@ -119,6 +119,30 @@ phases:
       - cp -r .next public package.json package-lock.json next.config.js Procfile .ebextensions .platform deploy_stage/
       - rm -rf deploy_stage/.next/cache
       - rm -f deploy_stage/.ebextensions/02_build.config   # prebuilt: no on-instance build
+      # M1B-P2D.5 — Pilot-only encrypted gp3 root volume + IMDSv2, via the EB-managed launch template
+      # (correct logical id AWSEBEC2LaunchTemplate). Written ONLY into the staged artifact
+      # (deploy_stage/.ebextensions), never the shared source tree, so the Demo build
+      # (deploy/buildspec.yml) is unaffected. Shipping it inside every Pilot artifact makes the
+      # encryption persist across deployments and instance replacement (independent of the sample).
+      - |
+        cat > deploy_stage/.ebextensions/01_pilot_root_encryption.config <<'EBX'
+        Resources:
+          AWSEBEC2LaunchTemplate:
+            Type: AWS::EC2::LaunchTemplate
+            Properties:
+              LaunchTemplateData:
+                MetadataOptions:
+                  HttpTokens: required
+                  HttpEndpoint: enabled
+                BlockDeviceMappings:
+                  - DeviceName: /dev/xvda
+                    Ebs:
+                      VolumeSize: 24
+                      VolumeType: gp3
+                      Encrypted: true
+                      DeleteOnTermination: true
+        EBX
+      - test -f deploy_stage/.ebextensions/01_pilot_root_encryption.config && grep -q 'AWSEBEC2LaunchTemplate' deploy_stage/.ebextensions/01_pilot_root_encryption.config && grep -q 'Encrypted: true' deploy_stage/.ebextensions/01_pilot_root_encryption.config && echo "pilot root-encryption config staged OK"
       # Generate runtime version.json read by /api/version (safe provenance only)
       - |
         cat > deploy_stage/version.json <<JSON
