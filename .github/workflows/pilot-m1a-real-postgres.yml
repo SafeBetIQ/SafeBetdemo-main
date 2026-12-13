@@ -57,7 +57,7 @@ jobs:
           # Node 20 = the SafeBet IQ deployment target. The gated suites import only Node
           # builtins + the `pg` driver (no TypeScript modules), so native TS stripping is
           # not required here.
-          node-version: '20'
+          node-version: '24'
 
       - name: Install (npm ci)
         run: npm ci

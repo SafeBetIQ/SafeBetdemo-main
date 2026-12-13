@@ -1,6 +1,18 @@
 # Phase 6d — create the EB environment safebet-iq-pilot (load-balanced, ALB, Node20 AL2023, min 1).
 # AWS-mutating; provisioner identity only. DEPENDS ON 07 (application version) + 06a (ACM cert).
 # Deploys the Pilot application version with the 5 Pilot env vars and HTTPS via the ACM cert.
+#
+# ─── RETIRED (M1B-P2D.4) — HISTORICAL REFERENCE ONLY, NEVER RUN ──────────────
+# This launcher is PERMANENTLY RETIRED and SUPERSEDED by the staged, owner-MFA bootstrap
+# script `M1B-P2D3-CreatePilotBootstrap.ps1`. It is retained solely as historical reference.
+# It is unsafe to run because it:
+#   • resolves the RETIRED 'Node.js 20 / Amazon Linux 2023' solution stack (AWS retired
+#     Node 20 AL2023 on 2026-08-13) and fails closed when none is found;
+#   • attaches the SHARED default `aws-elasticbeanstalk-ec2-role` (not the dedicated
+#     `safebet-iq-pilot-eb-ec2-role`), uses MaxSize=2, and mutates public DNS.
+# There is NO override: it refuses unconditionally.
+throw 'RETIRED (M1B-P2D.4): 06d-eb-env.ps1 is permanently retired (superseded by M1B-P2D3-CreatePilotBootstrap.ps1; targets the RETIRED Node.js 20 AL2023 stack). It will not run and exists only as historical reference. There is no override.'
+# ─────────────────────────────────────────────────────────────────────────────
 . "$PSScriptRoot/00-common-guards.ps1"
 Assert-AwsProvisionerIdentity
 Assert-Region

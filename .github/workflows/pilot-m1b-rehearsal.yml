@@ -47,7 +47,7 @@ jobs:
       - name: Checkout (M1B-P1F hardening artifacts)
         uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with: { node-version: 24 }
 
       - name: 0 · No secret is required by this workflow (self-check)
         run: |

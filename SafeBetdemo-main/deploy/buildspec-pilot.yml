@@ -1,8 +1,8 @@
-# SafeBet IQ — pilot.safebetiq.com reproducible Linux Node 20 build (AWS CodeBuild) — M1B-P1F
+# SafeBet IQ — pilot.safebetiq.com reproducible Linux Node 24 build (AWS CodeBuild) — M1B-P1F
 # ─────────────────────────────────────────────────────────────────────────────
 # PILOT-ONLY buildspec. The Demo buildspec (deploy/buildspec.yml) is intentionally untouched.
 # Produces the Elastic Beanstalk artifact for the `safebet-iq-pilot` environment, built under
-# Node.js 20 to match the EB Node 20 platform (same packaging as Demo).
+# Node.js 24 to match the EB Node 24 platform (same packaging as Demo).
 #
 # Pilot environment model (fail closed):
 #   NEXT_PUBLIC_ENV=pilot, NEXT_PUBLIC_SAFEBET_ENV=pilot
@@ -54,7 +54,7 @@ env:
 phases:
   install:
     runtime-versions:
-      nodejs: 20
+      nodejs: 24
     commands:
       - echo "== build env ==" && node --version && npm --version && uname -a
   pre_build:

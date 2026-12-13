@@ -110,7 +110,7 @@ jobs:
         uses: actions/checkout@v4
         with: { ref: '${{ env.AUTHORISED_COMMIT }}', path: authority }
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with: { node-version: 24 }
       - name: Install PostgreSQL 17 client (PGDG)
         run: |
           set -euo pipefail
@@ -197,7 +197,7 @@ jobs:
         uses: actions/checkout@v4
         with: { ref: '${{ env.AUTHORISED_COMMIT }}', path: authority }
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with: { node-version: 24 }
       - name: Install PostgreSQL 17 client (PGDG)
         run: |
           set -euo pipefail
